@@ -30,16 +30,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: "2026.11.9"
+          version: "2026.12.2"
           install_args: rust
           cache: false
       - name: Install the pinned proposal tool
         run: mise install "$RELEASE_TOOL"
       - name: Fetch the release-plz App credentials
         id: credentials
-        uses: dopplerhq/secrets-fetch-action@451892f16195f9ac360e1a5bcbf0b5fd0e957534 # v2.0.0
+        uses: dopplerhq/secrets-fetch-action@b2b4eeeab4991d60546bcba16f46a189eda9e764 # v2.0.1
         with:
           doppler-token: ${{ secrets.DOPPLER_TOKEN }}
           inject-env-vars: false
@@ -53,7 +53,7 @@ jobs:
         run: test "$APP_INPUTS_VALID" = true
       - name: Mint a token for the release proposal
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ steps.credentials.outputs.GITHUB_APP_CLIENT_ID }}
           private-key: ${{ steps.credentials.outputs.GITHUB_APP_PRIVATE_KEY }}
