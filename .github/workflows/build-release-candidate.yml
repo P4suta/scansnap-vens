@@ -213,7 +213,7 @@ jobs:
   attest:
     name: Attest release candidate
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read # Bind the attestation to the selected repository and commit.
