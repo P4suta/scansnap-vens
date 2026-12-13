@@ -166,19 +166,36 @@ impl Target {
 
 fn complete(log: &str, expected: &BTreeSet<&str>) -> bool {
     let mut remaining = expected.clone();
-    let mut baseline = false;
-    for line in log.lines() {
+    let count = expected.len();
+    let noun = if count == 1 { "mutant" } else { "mutants" };
+    let mut lines = log.lines();
+    let found = format!("Found {count} {noun} to test");
+    if lines.next() != Some(found.as_str()) || lines.next() != Some("ok       Unmutated baseline") {
+        return false;
+    }
+    let summary = lines.next_back();
+    let mut caught = 0_usize;
+    for line in lines {
         let Some((status, name)) = line.split_once(' ') else {
-            continue;
+            return false;
         };
+        if !remaining.remove(name.trim()) {
+            return false;
+        }
         match status {
-            "ok" if name.trim() == "Unmutated baseline" => baseline = true,
-            "caught" | "unviable" if remaining.remove(name.trim()) => {}
-            "caught" | "unviable" | "MISSED" | "TIMEOUT" => return false,
-            _ => {}
+            "caught" => caught = caught.saturating_add(1),
+            "unviable" => {}
+            _ => return false,
         }
     }
-    baseline && remaining.is_empty()
+    let unviable = count.saturating_sub(caught);
+    let totals = match (caught, unviable) {
+        (0, _) => format!("{unviable} unviable"),
+        (_, 0) => format!("{caught} caught"),
+        _ => format!("{caught} caught, {unviable} unviable"),
+    };
+    let expected_summary = format!("{count} {noun} tested: {totals}");
+    remaining.is_empty() && summary == Some(expected_summary.as_str())
 }
 
 pub(super) fn run(image: &Image, targets: &[&Target]) -> io::Result<()> {

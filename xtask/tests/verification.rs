@@ -31,7 +31,12 @@ impl Fixture {
 set -eu
 case "$1" in
   buildx) printf 'sha256:%064d\n' "$DIGEST" ;;
-  run) printf '%s\n' "$REPORT" ;;
+  run)
+    case "$*" in
+      *"cargo test "*) printf 'test baseline ... ok\n' ;;
+      *" --list") printf '%s\n' "$INVENTORY" ;;
+      *) printf '%s\n' "$REPORT" ;;
+    esac ;;
   *) exit 1 ;;
 esac
 "#,
@@ -45,12 +50,23 @@ esac
     }
 
     fn proof_for(&self, report: &str, digest: &str) -> io::Result<Output> {
+        self.run(&["prove", "page_cycle"], report, digest, "")
+    }
+
+    fn run(
+        &self,
+        args: &[&str],
+        report: &str,
+        digest: &str,
+        inventory: &str,
+    ) -> io::Result<Output> {
         Command::new(env!("CARGO_BIN_EXE_xtask"))
             .current_dir(self.0.path())
             .env("PATH", self.0.path())
             .env("REPORT", report)
             .env("DIGEST", digest)
-            .args(["prove", "page_cycle"])
+            .env("INVENTORY", inventory)
+            .args(args)
             .output()
     }
 }
@@ -83,4 +99,28 @@ fn only_matching_completed_proofs_survive_a_restart() {
         Ok([first, repeated, changed, retried].map(|out| out.status.success()))
     });
     assert_eq!(result.ok(), Some([true, true, false, true]));
+}
+
+const MUTANT: &str = "crates/vens-net/src/scan.rs:54:5: replace run with an error";
+
+fn mutations(list: &str, report: &str) -> Option<bool> {
+    Fixture::new()
+        .and_then(|fixture| {
+            fixture.run(
+                &["mutants", "crates/vens-net/src/scan.rs"],
+                report,
+                "1",
+                list,
+            )
+        })
+        .ok()
+        .map(|output| output.status.success())
+}
+
+#[test]
+fn an_interrupted_shard_cannot_pass_with_only_the_last_mutant_line() {
+    let partial = format!("Found 1 mutant to test\nok       Unmutated baseline\ncaught   {MUTANT}");
+    assert_eq!(mutations(MUTANT, &partial), Some(false));
+    let finished = format!("{partial}\n1 mutant tested: 1 caught");
+    assert_eq!(mutations(MUTANT, &finished), Some(true));
 }
