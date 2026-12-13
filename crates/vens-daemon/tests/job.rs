@@ -289,3 +289,41 @@ fn a_refused_release_after_a_good_scan_keeps_the_pages_and_names_the_refusal() {
         Some(scanned(3, Seen::Finished(Ending::Completed, true)))
     );
 }
+
+#[test]
+fn a_live_button_reservation_scans_for_the_waiting_client() {
+    let result = (|| {
+        let mut recorded = events(ONE_SHEET);
+        let status = recorded.get(4..=STATUS_REPLY)?.to_vec();
+        let after_reserve = RESERVE_REPLY.saturating_add(1);
+        recorded.splice(after_reserve..after_reserve, status);
+        let mut network = FixtureNetwork::new(recorded)?;
+        let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
+        let prepared = connected.prepare().ok()?;
+        let reserved = connected.reserve(prepared).ok()?;
+        let mut reports = Reports::default();
+        vens_daemon::job::run_reserved(reserved, &mut reports);
+        Some(reports.0)
+    })();
+    assert!(
+        matches!(
+            result.as_deref(),
+            Some([
+                JobEvent::Reserved,
+                JobEvent::Page {
+                    side: Side::Front,
+                    ..
+                },
+                JobEvent::Page {
+                    side: Side::Back,
+                    ..
+                },
+                JobEvent::Finished {
+                    ending: Ending::Completed,
+                    detail: Some(detail)
+                }
+            ]) if detail.contains("keepalive failed")
+        ),
+        "{result:?}"
+    );
+}
