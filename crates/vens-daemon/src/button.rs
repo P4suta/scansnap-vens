@@ -144,7 +144,9 @@ where
                     log("Open the top of the feeder and gently remove the jammed paper.");
                 }
                 ScanError::Job(JobError::Condition(Condition::DoubleFeed)) => {
-                    log("Fan the sheets to separate them before reloading the stack.");
+                    log(
+                        "The scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them.",
+                    );
                 }
                 ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {}
             }

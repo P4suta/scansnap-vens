@@ -486,6 +486,8 @@ const PROOFS: &[Proof] = &[
     Proof::cli(
         "report::proofs::recovery_sheet",
         &[
+            "check originals after paired images",
+            "check originals after an unpaired image",
             "complete maximum sheet count",
             "trace failed after both sides",
             "first front saved",

@@ -1,7 +1,10 @@
 use super::{
     ControlError, Failure, JobFailure, Recovery, ScanError, Scanned, SessionError, recovery,
 };
-use vens_core::job::Summary;
+use vens_core::{
+    job::{JobError, Summary},
+    sense::Condition,
+};
 
 #[kani::proof]
 fn recovery_sheet() {
@@ -10,10 +13,20 @@ fn recovery_sheet() {
     kani::assume(count > 0);
     let sheets: u32 = kani::any();
     let release_failed = kani::any();
+    let overlap: bool = kani::any();
     let error = if release_failed {
         JobFailure::Release {
             summary: Summary { sheets },
             failure: ControlError::Release(-1),
+        }
+    } else if overlap {
+        JobFailure::Scan {
+            failure: ScanError::Job(JobError::Condition(Condition::DoubleFeed)),
+            release: if kani::any() {
+                Ok(())
+            } else {
+                Err(ControlError::Release(-1))
+            },
         }
     } else {
         JobFailure::Scan {
@@ -31,7 +44,17 @@ fn recovery_sheet() {
         Err(Failure::<(), ()>::Session(SessionError::Job(error)))
     };
     let expected = (trace_only || release_failed) && count as u128 == u128::from(sheets) * 2;
-    match recovery(&outcome, count) {
+    let advice = recovery(&outcome, count);
+    assert_eq!(
+        matches!(advice, Recovery::CompareOriginals),
+        !trace_only && !release_failed && overlap
+    );
+    match advice {
+        Recovery::CompareOriginals => {
+            assert!(!expected);
+            kani::cover!(count == 6, "check originals after paired images");
+            kani::cover!(count == 3, "check originals after an unpaired image");
+        }
         Recovery::AllSaved => {
             assert!(expected);
             kani::cover!(

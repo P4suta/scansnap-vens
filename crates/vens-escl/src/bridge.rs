@@ -69,7 +69,7 @@ pub enum Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Jam,
-    /// The scanner detected two sheets fed at once.
+    /// The scanner reported a possible double feed.
     DoubleFeed,
     Scanner,
     /// The page queue was full, so the bridge dropped a page.

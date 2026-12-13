@@ -149,11 +149,21 @@ pub fn paths(written: &[PathBuf]) -> String {
 
 enum Recovery {
     AllSaved,
+    CompareOriginals,
     Reload(usize),
     Resume(usize),
 }
 
 fn recovery<E, K>(outcome: &Result<Scanned, Failure<E, K>>, count: usize) -> Recovery {
+    if matches!(
+        outcome,
+        Err(Failure::Session(SessionError::Job(JobFailure::Scan {
+            failure: ScanError::Job(JobError::Condition(Condition::DoubleFeed)),
+            ..
+        })))
+    ) {
+        return Recovery::CompareOriginals;
+    }
     let complete = count / 2;
     let next = complete.saturating_add(1);
     if !count.is_multiple_of(2) {
@@ -179,6 +189,9 @@ pub(crate) fn saved_images<E, K>(
 ) -> String {
     let folder = folder.display();
     match recovery(outcome, count) {
+        Recovery::CompareOriginals => format!(
+            "saved images are in {folder}.\nCompare the saved images with the originals.\nResume with the first missing or incomplete sheet."
+        ),
         Recovery::AllSaved => format!("all {count} images are in {folder}.\nNo rescan is needed."),
         Recovery::Reload(sheet) => format!(
             "saved images are in {folder}.\nOnly the front of sheet {sheet} was saved.\nReload sheet {sheet} and any sheets that follow it."
@@ -284,7 +297,7 @@ fn condition(condition: Condition) -> String {
         Condition::CoverOpen => "a scanner cover is open; close it and scan again".to_owned(),
         Condition::NoPaper => no_paper(),
         Condition::DoubleFeed => {
-            "the scanner fed two sheets at once; separate the remaining sheets and scan them again"
+            "the scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them."
                 .to_owned()
         }
         Condition::NoDataYet => "the scanner had no image data ready".to_owned(),

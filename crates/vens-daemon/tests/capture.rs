@@ -95,8 +95,8 @@ fn a_button_feed_error_explains_how_to_prepare_the_stack_for_a_retry() {
         ),
         (
             7,
-            "DoubleFeed",
-            "Fan the sheets to separate them before reloading the stack.",
+            "3/80/07",
+            "Check for overlapping sheets.\nFan the sheets before reloading them.",
         ),
     ] {
         let result = interrupted_feed(qualifier);

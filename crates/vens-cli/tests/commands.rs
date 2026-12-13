@@ -587,6 +587,23 @@ fn a_jam_after_saved_images_lists_them_and_says_where_they_stay() {
 }
 
 #[test]
+fn an_uncertain_feed_reports_the_code_instead_of_guessing_a_physical_sheet_number() {
+    let folder = Folder::new("overlap");
+    let events = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x07]);
+    assert_eq!(
+        invoke(events, folder.scan()),
+        Some(Output {
+            stdout: images(&folder.subfolder(), 3),
+            stderr: format!(
+                "vens: the scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them.\nvens: saved images are in {}.\nCompare the saved images with the originals.\nResume with the first missing or incomplete sheet.\n",
+                folder.subfolder().display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+}
+
+#[test]
 fn a_failed_release_after_a_complete_scan_needs_no_rescan() {
     let folder = Folder::new("release");
     let refused = changed(THREE_SHEETS, RELEASE_REPLY, RESULT, &(-1_i32).to_be_bytes());
