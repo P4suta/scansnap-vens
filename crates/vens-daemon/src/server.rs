@@ -815,9 +815,9 @@ mod tests {
     use std::net::Shutdown;
 
     use super::{
-        Acknowledge, Duration, Event, Ipv4Addr, Log, Observation, PendingReplies, PendingWrite,
-        Reply, Request, Responder, Response, TcpListener, TcpStream, TryRecvError, Uuid, mpsc,
-        peer_waiting, respond,
+        Acknowledge, Duration, Event, Ipv4Addr, Log, Observation, PendingReplies, Reply, Request,
+        Responder, Response, TcpListener, TcpStream, TryRecvError, Uuid, mpsc, peer_waiting,
+        respond,
     };
 
     struct Ignore;
@@ -909,22 +909,45 @@ mod tests {
             slot: mpsc::channel().0,
         };
         let mut pending = PendingReplies::default();
-        pending
-            .writes
-            .extend([PendingWrite::Page(id), PendingWrite::NoPaper(id)]);
+        let (replies, receiver) = mpsc::channel();
+        let responder = Responder {
+            line: String::new(),
+            job: None,
+            reply: replies,
+            starter: None,
+        };
+        for reply in [
+            Reply {
+                response: Response::Page([7].to_vec()),
+                acknowledge: Acknowledge::Page {
+                    id,
+                    events: traffic.clone(),
+                },
+            },
+            Reply {
+                response: Response::Conflict(Observation::NoPaper.conflict()),
+                acknowledge: Acknowledge::Observation {
+                    id,
+                    observation: Observation::NoPaper,
+                    events: traffic.clone(),
+                },
+            },
+        ] {
+            assert!(respond(&responder, reply, &mut pending, &mut Ignore).is_none());
+        }
         for event in [
             request(Request::NextDocument(id)),
             request(Request::Status),
             request(Request::Capabilities),
-            Event::Transfer { id, returned: None },
-            Event::ObservationWritten {
-                id,
-                observation: Observation::NoPaper,
-                success: false,
-            },
         ] {
             assert!(traffic.send(event).is_ok());
         }
+        assert!(
+            receiver
+                .try_recv()
+                .is_ok_and(|mut page| page.write_to(&mut Vec::new()).is_ok())
+        );
+        drop(receiver);
         drop(traffic);
         assert!(matches!(
             pending.next(&inbox),
