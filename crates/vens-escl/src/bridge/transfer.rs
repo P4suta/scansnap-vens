@@ -1,9 +1,13 @@
+#[cfg(kani)]
+mod proofs;
+
 use super::{Bridge, Effect, Input, Moment, Request, Response, Side, Unavailable, Uuid};
 use crate::settings::{Requested, accept};
 
 const NOW: Moment = Moment::from_millis(0);
 
 #[derive(Clone, Copy)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 enum Action {
     Feed,
     Next,
