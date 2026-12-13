@@ -618,6 +618,39 @@ fn a_height_beyond_the_frame_header_field_fails_the_job() {
 }
 
 #[test]
+fn stored_image_bytes_restore_the_data_retry_budget() {
+    let mut replies = with(setup(), &[(GOOD, Vec::new())]);
+    for _ in 0..100 {
+        replies.extend([(CHECK, Vec::new()), (GOOD, sense(NO_DATA_YET))]);
+    }
+    replies.extend([
+        (GOOD, [0, 0, 0xFF].to_vec()),
+        (CHECK, Vec::new()),
+        (GOOD, sense(NO_DATA_YET)),
+        (GOOD, [0, 1, 0xD8].to_vec()),
+    ]);
+    let seen = drive(&replies);
+    assert!(seen.ends_with(&[
+        Seen::Pause(Pause::NoDataYet),
+        Seen::Read {
+            window: 0,
+            page: 0,
+            sequence: 1
+        },
+        Seen::Store {
+            side: Side::Front,
+            bytes: [0xD8].to_vec()
+        },
+        Seen::Read {
+            window: 0,
+            page: 0,
+            sequence: 2
+        },
+        Seen::ScriptEnded,
+    ]));
+}
+
+#[test]
 fn a_scanner_that_never_has_data_exhausts_the_retries() {
     let mut replies = with(setup(), &[(GOOD, Vec::new())]);
     for _ in 0..200 {
