@@ -166,7 +166,9 @@ fn image_identifiers() {
                     sense.job,
                     Job {
                         busy: 0,
-                        phase: Phase::SenseAfterRejectedRead { error },
+                        phase: Phase::SenseAfterRejectedRead {
+                            error: JobError::Chunk(error),
+                        },
                         ..request.job
                     }
                 );
@@ -259,10 +261,14 @@ fn check_cleanup(pending: Cleanup) -> (u32, u8, Action) {
         1 => ChunkError::PageMismatch { expected, actual },
         _ => ChunkError::SequenceMismatch { expected, actual },
     };
-    let prior = JobError::Chunk(fault);
+    let prior = if kani::any() {
+        JobError::Chunk(fault)
+    } else {
+        JobError::StorageFailed
+    };
     let outcome = Err(prior);
     let phase = match pending {
-        Cleanup::ReadSense => Phase::SenseAfterRejectedRead { error: fault },
+        Cleanup::ReadSense => Phase::SenseAfterRejectedRead { error: prior },
         Cleanup::End => Phase::EndJob { outcome },
         Cleanup::EndSense => Phase::SenseAfterEnd { outcome },
     };

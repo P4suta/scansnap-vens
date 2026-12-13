@@ -36,18 +36,33 @@ struct Closed;
 #[derive(Debug, PartialEq, Eq)]
 struct Full;
 
-struct Wire(VecDeque<u8>);
+struct Wire {
+    bytes: VecDeque<u8>,
+    commands: Vec<u8>,
+}
+
+impl Wire {
+    fn new(replies: &[Vec<u8>]) -> Self {
+        Self {
+            bytes: replies.iter().flatten().copied().collect(),
+            commands: Vec::new(),
+        }
+    }
+}
 
 impl Stream for Wire {
     type Error = Closed;
 
-    fn send(&mut self, _: &[u8]) -> Result<(), Closed> {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), Closed> {
+        if bytes.len() == 64 {
+            self.commands.push(*bytes.get(48).ok_or(Closed)?);
+        }
         Ok(())
     }
 
     fn receive(&mut self, buffer: &mut [u8]) -> Result<(), Closed> {
         for slot in buffer {
-            *slot = self.0.pop_front().ok_or(Closed)?;
+            *slot = self.bytes.pop_front().ok_or(Closed)?;
         }
         Ok(())
     }
@@ -220,7 +235,7 @@ fn drive(
     clock: &mut Virtual,
     keepalive: &mut impl Keepalive,
 ) -> Option<(Outcome, Vec<Page>)> {
-    let wire = Wire(replies.iter().flatten().copied().collect());
+    let wire = Wire::new(replies);
     let mut channel = CommandChannel::open(wire, HOST_MAC, HOST).ok()?;
     let mut pages = Pages {
         seen: Vec::new(),
@@ -443,6 +458,59 @@ fn a_sink_failure_stops_the_scan_with_its_cause() {
         scan(&one_sheet(), Some(1)).map(|(outcome, _, pages)| (outcome, pages.len())),
         Some((Err(ScanError::Sink(Full)), 2))
     );
+}
+
+fn storage_failure(
+    replies: &[Vec<u8>],
+    sink: &mut impl PageSink<Error = Full>,
+) -> Option<(Outcome, Vec<u8>, Vec<Pause>)> {
+    let mut channel = CommandChannel::open(Wire::new(replies), HOST_MAC, HOST).ok()?;
+    let mut ticks = Ticks::default();
+    let mut clock = Virtual::stepping(100);
+    let result = run(&mut channel, &mut clock, &mut ticks, sink, &mut [0; 64]);
+    let commands = channel.into_stream().commands;
+    assert_eq!(ticks.0.len(), commands.len());
+    Some((result, commands, clock.pauses))
+}
+
+// Section 8.1 still requires sense if the destination refuses the last fragment.
+#[test]
+fn a_full_sink_never_skips_diagnosis_or_resumes_the_scan() {
+    for status in [CHECK, GOOD] {
+        let mut replies = setup();
+        replies.extend([frame(GOOD, &[]), frame(status, &[0, 0, 0xff])]);
+        let failed = replies.len();
+        let mut expected = [0xd8, 0xe9, 0xd4, 0xc2, 0xd5, 0xe0, 0x28].to_vec();
+        if status == CHECK {
+            replies.extend([frame(8, &[]), frame(GOOD, &sense(END_OF_SIDE))]);
+            expected.extend([3, 3]);
+        }
+        replies.extend([frame(CHECK, &[]), frame(GOOD, &sense(JAM))]);
+        expected.extend([0xd6, 3]);
+        for count in failed..=replies.len() {
+            let mut pages = Pages {
+                capacity: Some(0),
+                ..Pages::default()
+            };
+            let output = replies
+                .get(..count)
+                .and_then(|script| storage_failure(script, &mut pages));
+            let pauses = if status == CHECK && count > failed {
+                [Pause::Busy].to_vec()
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                output,
+                Some((
+                    Err(ScanError::Sink(Full)),
+                    expected.iter().take(count).copied().collect(),
+                    pauses
+                ))
+            );
+            assert_eq!(pages.seen, []);
+        }
+    }
 }
 
 #[test]

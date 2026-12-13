@@ -34,6 +34,7 @@ pub enum JobError {
     Status(StatusError),
     Sense(SenseError),
     Chunk(ChunkError),
+    StorageFailed,
     PixelSize(PixelSizeError),
     HeightOutOfRange { lines: u32 },
     RetriesExhausted(Pause),
@@ -61,7 +62,7 @@ enum Phase {
     NextSheet,
     Read { side: Side, sequence: Sequence },
     SenseAfterRead { side: Side, read: ImageRead },
-    SenseAfterRejectedRead { error: ChunkError },
+    SenseAfterRejectedRead { error: JobError },
     SenseAfterNextSheet,
     SenseAfterRefusal,
     PixelSize { side: Side },
@@ -159,10 +160,8 @@ impl Job {
     }
 
     const fn prior_failure(self) -> Option<JobError> {
-        if let Phase::SenseAfterRejectedRead { error } = self.phase {
-            return Some(JobError::Chunk(error));
-        }
-        if let Phase::EndJob {
+        if let Phase::SenseAfterRejectedRead { error: first }
+        | Phase::EndJob {
             outcome: Err(first),
         }
         | Phase::SenseAfterEnd {
@@ -256,14 +255,18 @@ impl Job {
         Ok(chunk)
     }
 
+    const fn reject_read(self, error: JobError, then: AfterStore) -> Step<'static> {
+        match then {
+            AfterStore::NextRead => self.fail(error),
+            AfterStore::Sense => self.execute(Phase::SenseAfterRejectedRead { error }),
+        }
+    }
+
     fn after_read(self, data: &[u8], side: Side, sequence: Sequence, then: AfterStore) -> Step<'_> {
         let bytes = match self.image_chunk(data, side, sequence) {
             Ok(chunk) => chunk.data,
             Err(_) if data.is_empty() && then == AfterStore::Sense => &[],
-            Err(error) if then == AfterStore::Sense => {
-                return self.execute(Phase::SenseAfterRejectedRead { error });
-            }
-            Err(error) => return self.fail(JobError::Chunk(error)),
+            Err(error) => return self.reject_read(JobError::Chunk(error), then),
         };
         if bytes.is_empty() {
             return match then {
@@ -444,6 +447,12 @@ impl<'reply> Storing<'reply> {
     #[must_use]
     pub const fn data(&self) -> &'reply [u8] {
         self.data
+    }
+
+    /// Stops the job after a storage failure and requests any outstanding diagnosis.
+    #[must_use]
+    pub const fn rejected(self) -> Step<'static> {
+        self.job.reject_read(JobError::StorageFailed, self.then)
     }
 
     #[must_use]

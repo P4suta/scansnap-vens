@@ -330,6 +330,7 @@ fn job(error: JobError) -> String {
         JobError::Status(_) => "a status reply is malformed".to_owned(),
         JobError::Sense(_) => "an error report is malformed".to_owned(),
         JobError::Chunk(error) => error.to_string(),
+        JobError::StorageFailed => "the destination couldn't save the image".to_owned(),
         JobError::PixelSize(_) => "a page size reply is malformed".to_owned(),
         JobError::HeightOutOfRange { lines } => {
             format!(
