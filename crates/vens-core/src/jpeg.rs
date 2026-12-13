@@ -33,6 +33,27 @@ pub enum JpegError {
     NoFrameHeader,
 }
 
+impl core::fmt::Display for JpegError {
+    fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::NotJpeg => output.write_str("the scanner sent data without a JPEG start marker."),
+            Self::Truncated => output.write_str("the scanner sent an incomplete JPEG."),
+            Self::InvalidSegment { offset } => write!(
+                output,
+                "the JPEG contains an invalid segment at byte offset {offset}."
+            ),
+            Self::HeightExceedsFrame {
+                reported,
+                available,
+            } => write!(
+                output,
+                "the scanner reported {reported} lines for a JPEG with {available} lines."
+            ),
+            Self::NoFrameHeader => output.write_str("the JPEG is missing its frame header."),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameSize {
     pub width: u16,

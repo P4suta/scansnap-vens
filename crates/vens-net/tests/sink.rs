@@ -203,6 +203,24 @@ fn a_short_write_leaves_only_the_completed_side() {
 }
 
 #[test]
+fn image_failures_identify_the_broken_field_without_rust_type_names() {
+    let messages = [
+        JpegError::NotJpeg,
+        JpegError::NoFrameHeader,
+        JpegError::InvalidSegment { offset: 13 },
+    ]
+    .map(|error| SinkError::Image(error).to_string());
+    assert_eq!(
+        messages,
+        [
+            "the scanner sent data without a JPEG start marker.",
+            "the JPEG is missing its frame header.",
+            "the JPEG contains an invalid segment at byte offset 13.",
+        ]
+    );
+}
+
+#[test]
 fn bytes_that_are_not_an_image_leave_no_file() {
     assert_eq!(refused("refusal").ok(), Some((Some(JpegError::NotJpeg), 0)));
 }

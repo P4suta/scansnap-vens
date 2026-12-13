@@ -85,7 +85,10 @@ fn an_unfinished_second_back_leaves_no_button_pdf() {
     let result = vens_emulator::incomplete_back().and_then(button_capture);
     assert!(result.is_some_and(|(messages, count)| {
         count == 0
-            && messages.iter().any(|line| line.contains("Truncated"))
+            && messages
+                .iter()
+                .any(|line| line.contains("the scanner sent an incomplete JPEG."))
+            && !messages.iter().any(|line| line.contains("Truncated"))
             && !messages.iter().any(|line| line.starts_with("saved "))
     }));
 }

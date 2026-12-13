@@ -72,17 +72,7 @@ impl fmt::Display for SinkError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, error } => write!(formatter, "{}: {error}", path.display()),
-            Self::Image(JpegError::Truncated) => {
-                formatter.write_str("the scanner sent an incomplete JPEG.")
-            }
-            Self::Image(JpegError::HeightExceedsFrame {
-                reported,
-                available,
-            }) => write!(
-                formatter,
-                "the scanner reported {reported} lines for a JPEG with {available} lines."
-            ),
-            Self::Image(error) => write!(formatter, "the image header is malformed ({error:?})"),
+            Self::Image(error) => fmt::Display::fmt(error, formatter),
         }
     }
 }

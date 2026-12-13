@@ -144,10 +144,16 @@ where
             summary.sheets
         }
         Err(JobFailure::Scan { failure, release }) => {
-            if let ScanError::Job(JobError::Chunk(error)) = failure {
-                log(&format!("the button scan failed: {error}"));
-            } else {
-                log(&format!("the button scan failed: {failure:?}"));
+            match failure {
+                ScanError::Job(JobError::Chunk(error)) => {
+                    log(&format!("the button scan failed: {error}"));
+                }
+                ScanError::Sink(CaptureError::Image(error)) => {
+                    log(&format!("the button scan failed: {error}"));
+                }
+                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {
+                    log(&format!("the button scan failed: {failure:?}"));
+                }
             }
             match failure {
                 ScanError::Sink(CaptureError::Limit) => {
