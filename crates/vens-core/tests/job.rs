@@ -512,6 +512,40 @@ fn no_paper_on_the_first_read_of_a_sheet_ends_the_job_normally() {
 }
 
 #[test]
+fn no_paper_on_the_back_cannot_complete_a_half_scanned_sheet() {
+    let replies = with(
+        setup(),
+        &[
+            (GOOD, Vec::new()),
+            (CHECK, [0, 0, 0xFF].to_vec()),
+            (GOOD, sense(END_OF_SIDE)),
+            (GOOD, pixel_size(400)),
+            (CHECK, Vec::new()),
+            (GOOD, sense(NO_PAPER)),
+            (GOOD, Vec::new()),
+        ],
+    );
+    let seen = drive(&replies);
+    assert!(
+        seen.ends_with(&[
+            Seen::Finish {
+                side: Side::Front,
+                height: 400
+            },
+            Seen::Read {
+                window: 0x80,
+                page: 1,
+                sequence: 0
+            },
+            Seen::Op(0x03),
+            Seen::Op(0xD6),
+            Seen::Failed(JobError::Condition(Condition::NoPaper)),
+        ]),
+        "{seen:?}"
+    );
+}
+
+#[test]
 fn a_jam_ends_the_job_and_reports_the_condition() {
     let replies = with(
         setup(),
