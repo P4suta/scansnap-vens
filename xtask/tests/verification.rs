@@ -338,6 +338,8 @@ fn an_incomplete_baseline_cannot_start_mutation_testing() {
         BASELINE.replace("1 test", "2 tests"),
         BASELINE.replace("1 passed", "2 passed"),
         BASELINE.replace("0 failed", "1 failed"),
+        BASELINE.replace("0.01s", "0.01s and test result: FAILED in 0.02s"),
+        BASELINE.replace("0.01s", "s"),
         BASELINE.replace("... ok", "... FAILED"),
         format!("{BASELINE}\nrunning 1 test"),
         format!("{BASELINE}\ntest result: FAILED"),

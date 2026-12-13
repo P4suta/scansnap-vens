@@ -5,7 +5,7 @@ use std::{
     process::Command,
 };
 
-use super::{Image, output};
+use super::{Image, output, successful_tests};
 
 const PACKAGES: &[&str] = &[
     "vens-core",
@@ -266,12 +266,9 @@ fn completed_tests(log: &str) -> bool {
                 _ => return false,
             }
         }
-        let summary = format!(
-            "test result: ok. {passed} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out; finished in "
-        );
         if !lines
             .next()
-            .is_some_and(|line| line.starts_with(&summary) && line.ends_with('s'))
+            .is_some_and(|line| successful_tests(line, passed, ignored))
         {
             return false;
         }

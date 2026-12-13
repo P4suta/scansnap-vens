@@ -160,6 +160,23 @@ pub(crate) fn check_source(candidate: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
+fn successful_tests(line: &str, passed: usize, ignored: usize) -> bool {
+    let summary = format!(
+        "test result: ok. {passed} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out; finished in "
+    );
+    let Some((seconds, fraction)) = line
+        .strip_prefix(&summary)
+        .and_then(|duration| duration.strip_suffix('s'))
+        .and_then(|duration| duration.split_once('.'))
+    else {
+        return false;
+    };
+    !seconds.is_empty()
+        && seconds.bytes().all(|digit| digit.is_ascii_digit())
+        && fraction.len() == 2
+        && fraction.bytes().all(|digit| digit.is_ascii_digit())
+}
+
 pub(crate) fn all() -> io::Result<()> {
     let image = Image::build()?;
     proof::verify(&image, proof::PACKAGES)?;
