@@ -235,6 +235,41 @@ fn one_duplex_sheet_yields_two_corrected_sides_and_ends_the_job() {
 }
 
 #[test]
+fn the_last_image_chunk_counts_even_at_sequence_255() {
+    let mut replies = with(setup(), &[(GOOD, Vec::new())]);
+    replies.extend((0..u8::MAX).map(|sequence| (GOOD, [0, sequence, 0xAA].to_vec())));
+    replies.extend([
+        (CHECK, [0, u8::MAX, 0xFF, 0xD9].to_vec()),
+        (GOOD, sense(END_OF_SIDE)),
+        (GOOD, [[0, 0].to_vec(), pixel_size(65535)].concat()),
+    ]);
+    let seen = drive(&replies);
+    assert!(seen.ends_with(&[
+        Seen::Read {
+            window: 0,
+            page: 0,
+            sequence: 255
+        },
+        Seen::Store {
+            side: Side::Front,
+            bytes: [0xFF, 0xD9].to_vec()
+        },
+        Seen::Op(0x03),
+        Seen::PixelSize { window: 0, page: 0 },
+        Seen::Finish {
+            side: Side::Front,
+            height: 65535
+        },
+        Seen::Read {
+            window: 0x80,
+            page: 1,
+            sequence: 0
+        },
+        Seen::ScriptEnded,
+    ]));
+}
+
+#[test]
 fn an_empty_chute_fails_before_the_job_starts() {
     let replies = [
         (GOOD, Vec::new()),
