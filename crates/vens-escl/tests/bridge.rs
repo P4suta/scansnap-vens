@@ -727,6 +727,39 @@ fn an_unwritten_fault_still_answers_a_retry_after_the_hint_interval() {
 }
 
 #[test]
+fn a_fault_without_a_pending_write_ignores_the_write_result() {
+    let outcome = started::<4>(duplex()).and_then(|(bridge, id)| {
+        let (bridge, _) = feed(
+            bridge,
+            [
+                (2, Input::Finished(Ending::Failed(Fault::Jam))),
+                (
+                    3,
+                    Input::ObservationWritten {
+                        id,
+                        observation: Observation::Fault(Fault::Jam),
+                        success: true,
+                    },
+                ),
+            ],
+        );
+        let retry = HINT_MILLIS.saturating_add(3);
+        let (_, log) = feed(
+            bridge,
+            [(retry, request(Request::NextDocument(id), "read"))],
+        );
+        log.into_iter().next()
+    });
+    assert_eq!(
+        outcome,
+        Some(reply(
+            "read",
+            Response::Conflict(Conflict::Failed(Fault::Jam))
+        ))
+    );
+}
+
+#[test]
 fn an_unread_zero_page_fault_expires_at_the_retention_deadline() {
     let statuses = started::<4>(duplex()).map(|(bridge, _)| {
         let (ended, _) = bridge.handle(
