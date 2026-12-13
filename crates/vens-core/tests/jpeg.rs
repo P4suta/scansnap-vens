@@ -478,6 +478,26 @@ fn a_new_scan_resets_the_counter_and_keeps_the_interval() {
 }
 
 #[test]
+fn only_tables_and_metadata_can_precede_a_scan() {
+    // Figure B.5 lists the segments that can occur between a frame and its first scan.
+    for marker in 0..=u8::MAX {
+        let mut page = image(0xc0).to_vec();
+        page.splice(26..26, [0xff, marker, 0, 4, 0, 1]);
+        let mut expected = page.clone();
+        let allowed = matches!(marker, 0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..=0xef | 0xfe);
+        if allowed {
+            expected.splice(18..20, 9856_u16.to_be_bytes());
+        }
+        assert_eq!(
+            vens_core::jpeg::finish_page(&mut page, 9856).is_ok(),
+            allowed,
+            "{marker:#x}"
+        );
+        assert_eq!(page, expected);
+    }
+}
+
+#[test]
 fn a_scan_can_follow_metadata_and_contain_escaped_marker_bytes() {
     let mut page = image(0xc0).to_vec();
     page.splice(36..38, [0xff, 0, 0xd9, 0xff, 0xd0, 0x12]);
