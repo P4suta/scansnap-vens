@@ -302,6 +302,25 @@ fn a_reply_for_the_other_side_ends_the_job_before_storage() {
 }
 
 #[test]
+fn an_out_of_order_chunk_ends_the_job_before_storage() {
+    for status in [GOOD, CHECK] {
+        for data in [&[0, 7, 0xFF][..], &[0, 7]] {
+            let seen = image_response(status, data);
+            assert_eq!(
+                seen,
+                [
+                    Seen::Op(0xD6),
+                    Seen::Failed(JobError::Chunk(ChunkError::SequenceMismatch {
+                        expected: 0,
+                        actual: 7
+                    }))
+                ]
+            );
+        }
+    }
+}
+
+#[test]
 fn an_empty_chute_fails_before_the_job_starts() {
     let replies = [
         (GOOD, Vec::new()),

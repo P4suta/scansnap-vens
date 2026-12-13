@@ -18,6 +18,7 @@ pub struct Chunk<'reply> {
 pub enum ChunkError {
     Truncated { expected: usize, actual: usize },
     PageMismatch { expected: u8, actual: u8 },
+    SequenceMismatch { expected: u8, actual: u8 },
 }
 
 impl<'reply> Chunk<'reply> {

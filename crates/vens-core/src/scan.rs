@@ -110,6 +110,10 @@ pub struct Sequence(u8);
 impl Sequence {
     pub const FIRST: Self = Self(0);
 
+    pub(crate) const fn byte(self) -> u8 {
+        self.0
+    }
+
     #[must_use]
     pub fn next(self) -> Option<Self> {
         self.0.checked_add(1).map(Self)
@@ -263,7 +267,7 @@ impl Command {
                 low,
                 0,
                 sheet.page(side),
-                sequence.0,
+                sequence.byte(),
             ]),
             IMAGE_CHUNK,
         )
