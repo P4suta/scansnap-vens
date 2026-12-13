@@ -1121,6 +1121,43 @@ fn the_page_queue_keeps_its_order_across_the_wrap() {
 }
 
 #[test]
+fn the_257th_page_leaves_the_first_256_available() {
+    let result = started::<256>(duplex()).map(|(bridge, id)| {
+        let pages = (0..=256).map(|index| {
+            let name = match index {
+                0 => "first",
+                255 => "last",
+                256 => "overflow",
+                _ => "middle",
+            };
+            (2, page(Side::Front, name))
+        });
+        let (bridge, _) = feed(
+            bridge,
+            pages.chain([(3, Input::Finished(Ending::Completed))]),
+        );
+        let pending = status_of(&bridge, 3).and_then(|state| state.job);
+        let (bridge, log) = feed(
+            bridge,
+            (0..=256).map(|_| (4, request(Request::NextDocument(id), "read"))),
+        );
+        assert_eq!(pending, Some(info(id, 0, 256, JobState::Processing)));
+        assert_eq!(log.first(), Some(&reply("read", Response::Page("first"))));
+        assert_eq!(log.get(255), Some(&reply("read", Response::Page("last"))));
+        assert_eq!(
+            log.last(),
+            Some(&reply(
+                "read",
+                Response::Conflict(Conflict::Failed(Fault::Lost))
+            ))
+        );
+        status_of(&bridge, 4).and_then(|state| state.job)
+            == Some(info(id, 256, 0, JobState::Aborted))
+    });
+    assert_eq!(result, Some(true));
+}
+
+#[test]
 fn a_full_queue_drops_the_page_and_fails_the_job_after_the_kept_pages() {
     let log = started::<2>(duplex()).map(|(bridge, id)| {
         feed(
