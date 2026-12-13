@@ -1,7 +1,37 @@
 use super::specification::{
-    End, Finding, Origin, Position, Read, Recovery, Reply, Sense, diagnose, end, read, recover,
-    unique,
+    End, Finding, Origin, Position, Read, Recovery, Reply, Sense, Violation, diagnose, end, read,
+    recover, unique,
 };
+
+// Compare the rule selector with a bit count for every table size in the profile.
+// Rule outcomes may be equal even when their predicates overlap.
+fn selection<const N: usize>(mask: u16, outcomes: &[u8; 9]) {
+    let active = mask & ((1 << N) - 1);
+    let rules: [(bool, u8); N] = core::array::from_fn(|i| (active & (1 << i) != 0, outcomes[i]));
+    let expected = match active.count_ones() {
+        0 => Err(Violation::Missing),
+        1 => Ok(outcomes[active.trailing_zeros() as usize]),
+        _ => Err(Violation::Overlap),
+    };
+    assert_eq!(unique(rules), expected);
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn rule_selection() {
+    let mask: u16 = kani::any();
+    let outcomes: [u8; 9] = kani::any();
+    selection::<3>(mask, &outcomes);
+    selection::<4>(mask, &outcomes);
+    selection::<5>(mask, &outcomes);
+    selection::<9>(mask, &outcomes);
+    kani::cover!(mask == 0, "no matching predicates");
+    kani::cover!(mask == 256, "only the last predicate matches");
+    kani::cover!(
+        mask == 257 && outcomes[0] == outcomes[8],
+        "nonadjacent predicates with equal outcomes"
+    );
+}
 
 #[kani::proof]
 #[kani::unwind(7)]

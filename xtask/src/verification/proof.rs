@@ -103,6 +103,14 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::proofs::rule_selection",
+        &[
+            "no matching predicates",
+            "only the last predicate matches",
+            "nonadjacent predicates with equal outcomes",
+        ],
+    ),
+    Proof::specification(
         "rules::frames::command_encoding",
         &[
             "cancel read",

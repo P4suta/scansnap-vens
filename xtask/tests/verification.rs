@@ -178,6 +178,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "rules::frames::station_fields",
         ),
         (
+            "rule_selection",
+            "scan-specification",
+            "rules::proofs::rule_selection",
+        ),
+        (
             "read_partition",
             "scan-specification",
             "rules::proofs::read_partition",
