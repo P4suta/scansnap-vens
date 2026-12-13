@@ -38,6 +38,9 @@ fn run() -> Result<(), Failure> {
     match Command::parse(env::args().skip(1)).map_err(Failure::Usage)? {
         Command::Gate(task) => task::execute(task, &mut process::Host).map_err(Failure::Task),
         Command::Prove(name) => verification::prove(name.as_deref()).map_err(Failure::Verification),
+        Command::Mutants(file) => {
+            verification::mutants(file.as_deref()).map_err(Failure::Verification)
+        }
         Command::RedactCapture { raw, fixture } => {
             capture::redact_capture(&raw, &fixture).map_err(Failure::Capture)
         }

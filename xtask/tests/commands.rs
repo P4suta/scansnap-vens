@@ -71,3 +71,11 @@ fn refusal(arguments: &[&str]) -> String {
 fn an_unknown_proof_never_starts_a_different_harness() {
     assert_eq!(refusal(&["prove", "cycle"]), "unknown proof cycle\n");
 }
+
+#[test]
+fn mutants_refuses_an_unconfigured_file() {
+    assert_eq!(
+        refusal(&["mutants", "other.rs"]),
+        "unknown mutation target other.rs\n"
+    );
+}

@@ -123,8 +123,10 @@ impl Proof {
                 "--symex-cache-dereferences",
             ]);
         }
-        image.checked_log(&format!("proof {}", self.harness), &mut command, |log| {
-            self.complete(log)
-        })
+        image
+            .checked_log(&format!("proof {}", self.harness), &mut command, |log| {
+                self.complete(log)
+            })
+            .map(drop)
     }
 }

@@ -12,6 +12,9 @@ check:
 prove proof="":
     cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- prove {{ quote(proof) }}
 
+mutants file="":
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- mutants {{ quote(file) }}
+
 fmt:
     cargo fmt --all
 

@@ -1,3 +1,4 @@
+mod mutations;
 mod proof;
 
 use std::{
@@ -91,22 +92,25 @@ impl Image {
         label: &str,
         command: &mut Command,
         complete: impl Fn(&str) -> bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<String> {
         let path = self
             .cache
-            .join(label.replace("::", "-"))
-            .with_extension("log");
-        if fs::read_to_string(&path).is_ok_and(|log| complete(&log)) {
-            return writeln!(io::stderr().lock(), "Reused {label}");
+            .join(format!("{}.log", label.replace(['/', ':'], "-")));
+        if let Ok(log) = fs::read_to_string(&path)
+            && complete(&log)
+        {
+            writeln!(io::stderr().lock(), "Reused {label}")?;
+            return Ok(log);
         }
         let log = output(command)?;
         if !complete(&log) {
             return Err(io::Error::other(format!("incomplete {label}")));
         }
         let temporary = path.with_extension("partial");
-        fs::write(&temporary, log)?;
+        fs::write(&temporary, &log)?;
         fs::rename(temporary, path)?;
-        writeln!(io::stderr().lock(), "Verified {label}")
+        writeln!(io::stderr().lock(), "Verified {label}")?;
+        Ok(log)
     }
 }
 
@@ -117,4 +121,9 @@ pub(crate) fn prove(name: Option<&str>) -> io::Result<()> {
         proof.check(&image)?;
     }
     Ok(())
+}
+
+pub(crate) fn mutants(file: Option<&str>) -> io::Result<()> {
+    let targets = mutations::select(file)?;
+    mutations::run(&Image::build()?, &targets)
 }

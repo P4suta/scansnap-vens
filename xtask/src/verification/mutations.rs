@@ -1,0 +1,205 @@
+use std::{
+    collections::BTreeSet,
+    io::{self, Write},
+    path::Path,
+    process::Command,
+};
+
+use super::{Image, output};
+
+const PACKAGES: &[&str] = &[
+    "vens-core",
+    "vens-net",
+    "vens-escl",
+    "vens-daemon",
+    "vens-cli",
+    "vens-emulator",
+];
+
+const SHARD_SIZE: usize = 20;
+
+pub(super) struct Target {
+    file: &'static str,
+    functions: Option<&'static str>,
+}
+
+const TARGETS: &[Target] = &[
+    Target::file("crates/vens-core/src/job.rs"),
+    Target::file("crates/vens-core/src/image.rs"),
+    Target::file("crates/vens-core/src/jpeg.rs"),
+    Target::file("crates/vens-core/src/scan.rs"),
+    Target::file("crates/vens-net/src/scan.rs"),
+    Target::file("crates/vens-net/src/session.rs"),
+    Target::within("crates/vens-net/src/host.rs", r"\bDirectorySink\b"),
+    Target::file("crates/vens-daemon/src/capture.rs"),
+    Target::within("crates/vens-daemon/src/button.rs", r"\bsave\b"),
+    Target::file("crates/vens-daemon/src/job.rs"),
+    Target::within(
+        "crates/vens-daemon/src/http.rs",
+        r"\b(message|write_message|write_response|status)\b",
+    ),
+    Target::within(
+        "crates/vens-daemon/src/server.rs",
+        r"\b(Reply|PendingReplies)\b",
+    ),
+    Target::file("crates/vens-escl/src/bridge.rs"),
+];
+
+pub(super) fn select(name: Option<&str>) -> io::Result<Vec<&'static Target>> {
+    let targets: Vec<_> = TARGETS
+        .iter()
+        .filter(|target| {
+            name.is_none_or(|name| {
+                target.file == name
+                    || Path::new(target.file)
+                        .file_name()
+                        .is_some_and(|file| file == name)
+            })
+        })
+        .collect();
+    if targets.is_empty() {
+        return Err(io::Error::other(format!(
+            "unknown mutation target {}",
+            name.unwrap_or_default()
+        )));
+    }
+    Ok(targets)
+}
+
+impl Target {
+    const fn file(file: &'static str) -> Self {
+        Self {
+            file,
+            functions: None,
+        }
+    }
+
+    const fn within(file: &'static str, functions: &'static str) -> Self {
+        Self {
+            file,
+            functions: Some(functions),
+        }
+    }
+
+    fn command(&self, image: &Image) -> Command {
+        let mut command = image.run();
+        command.args([
+            "cargo",
+            "mutants",
+            "--in-place",
+            "--no-shuffle",
+            "--no-times",
+            "--colors",
+            "never",
+            "--cargo-arg=--locked",
+            "--timeout",
+            "75",
+            "--file",
+            self.file,
+        ]);
+        for package in PACKAGES {
+            command.args(["--test-package", package]);
+        }
+        if let Some(pattern) = self.functions {
+            command.args(["--re", pattern]);
+        }
+        if self.file == "crates/vens-net/src/scan.rs" {
+            command.args(["--error", "ScanError::Job(JobError::NoPaper)"]);
+        }
+        command
+    }
+
+    fn test(&self, image: &Image) -> io::Result<()> {
+        let list = output(self.command(image).arg("--list"))?;
+        let mutants: Vec<_> = list.lines().collect();
+        let prefix = format!("{}:", self.file);
+        if mutants.is_empty()
+            || mutants.iter().any(|name| !name.starts_with(&prefix))
+            || mutants.iter().collect::<BTreeSet<_>>().len() != mutants.len()
+        {
+            return Err(io::Error::other(format!(
+                "invalid mutation inventory for {}",
+                self.file
+            )));
+        }
+        let shards = mutants.len().div_ceil(SHARD_SIZE);
+        let mut caught = 0_usize;
+        for index in 0..shards {
+            let expected: BTreeSet<_> = mutants
+                .iter()
+                .copied()
+                .skip(index)
+                .step_by(shards)
+                .collect();
+            let shard = format!("{index}/{shards}");
+            let label = format!("mutants {} {shard}", self.file);
+            let mut command = self.command(image);
+            command.args([
+                "--caught",
+                "--unviable",
+                "--sharding",
+                "round-robin",
+                "--shard",
+                &shard,
+            ]);
+            let log = image.checked_log(&label, &mut command, |log| complete(log, &expected))?;
+            caught = caught.saturating_add(
+                log.lines()
+                    .filter(|line| line.starts_with("caught "))
+                    .count(),
+            );
+        }
+        if caught == 0 {
+            return Err(io::Error::other(format!(
+                "no viable mutations in {}",
+                self.file
+            )));
+        }
+        writeln!(
+            io::stderr().lock(),
+            "{} reported {caught} caught and {} unviable",
+            self.file,
+            mutants.len().saturating_sub(caught)
+        )
+    }
+}
+
+fn complete(log: &str, expected: &BTreeSet<&str>) -> bool {
+    let mut remaining = expected.clone();
+    let mut baseline = false;
+    for line in log.lines() {
+        let Some((status, name)) = line.split_once(' ') else {
+            continue;
+        };
+        match status {
+            "ok" if name.trim() == "Unmutated baseline" => baseline = true,
+            "caught" | "unviable" if remaining.remove(name.trim()) => {}
+            "caught" | "unviable" | "MISSED" | "TIMEOUT" => return false,
+            _ => {}
+        }
+    }
+    baseline && remaining.is_empty()
+}
+
+pub(super) fn run(image: &Image, targets: &[&Target]) -> io::Result<()> {
+    let mut baseline = image.run();
+    baseline.args(["cargo", "test", "--locked"]);
+    for package in PACKAGES {
+        baseline.args(["-p", package]);
+    }
+    image.checked_log("caller tests", &mut baseline, |log| {
+        log.lines().any(|line| line.ends_with(" ... ok")) && !log.contains("test result: FAILED")
+    })?;
+
+    let mut failed = false;
+    for target in targets {
+        if let Err(error) = target.test(image) {
+            failed = true;
+            writeln!(io::stderr().lock(), "{error}")?;
+        }
+    }
+    if failed {
+        return Err(io::Error::other("mutation testing failed"));
+    }
+    Ok(())
+}
