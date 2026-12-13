@@ -670,6 +670,33 @@ fn check_condition_gives_request_sense_its_own_busy_retries() {
 }
 
 #[test]
+fn the_back_gets_fresh_data_retries_after_the_front_ends() {
+    let mut replies = with(
+        setup(),
+        &[(GOOD, Vec::new()), (GOOD, [0, 0, 0xFF].to_vec())],
+    );
+    for _ in 0..100 {
+        replies.extend([(CHECK, Vec::new()), (GOOD, sense(NO_DATA_YET))]);
+    }
+    replies.extend([
+        (CHECK, Vec::new()),
+        (GOOD, sense(END_OF_SIDE)),
+        (GOOD, pixel_size(400)),
+        (CHECK, Vec::new()),
+        (GOOD, sense(NO_DATA_YET)),
+    ]);
+    assert!(drive(&replies).ends_with(&[
+        Seen::Pause(Pause::NoDataYet),
+        Seen::Read {
+            window: 0x80,
+            page: 1,
+            sequence: 0
+        },
+        Seen::ScriptEnded,
+    ]));
+}
+
+#[test]
 fn a_scanner_that_never_has_data_exhausts_the_retries() {
     let mut replies = with(setup(), &[(GOOD, Vec::new())]);
     for _ in 0..200 {
