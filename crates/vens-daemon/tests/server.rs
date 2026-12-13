@@ -291,42 +291,45 @@ fn next_document_returns_requested_sides_in_feed_order() {
 }
 
 #[test]
-fn a_page_mismatch_aborts_the_job_after_three_ordered_images() {
-    check_aborted_transfer(vens_emulator::repeated_front());
+fn a_page_mismatch_preserves_only_the_requested_sides_before_the_error() {
+    check_aborted_transfer(vens_emulator::repeated_front);
 }
 
 #[test]
 fn a_repeated_sequence_cannot_complete_the_fourth_side() {
-    check_aborted_transfer(split_back(0).map(|(records, _)| records));
+    check_aborted_transfer(|| split_back(0).map(|(records, _)| records));
 }
 
 #[test]
-fn an_incomplete_jpeg_aborts_the_job_after_three_ordered_images() {
-    check_aborted_transfer(vens_emulator::incomplete_back());
+fn an_incomplete_jpeg_preserves_only_the_requested_sides_before_the_error() {
+    check_aborted_transfer(vens_emulator::incomplete_back);
 }
 
-fn check_aborted_transfer(recording: Option<Vec<Event>>) {
-    let result = (|| {
-        let (port, _log) = start(Vec::from([recording?]))?;
-        let created = post(port, "/eSCL/ScanJobs", SETTINGS)?;
-        let next = format!("{}/NextDocument", created.field("location")?);
-        let mut tags = Vec::new();
-        for _ in 0..3 {
-            let page = get(port, &next)?;
-            assert_eq!(page.code, 200);
-            assert_eq!(page.field("content-type"), Some("image/jpeg"));
-            assert!(frame_size(&page.body).is_ok());
-            tags.push(*page.body.get(6)?);
-        }
-        let end = get(port, &next)?;
-        let status = get(port, "/eSCL/ScannerStatus")?;
-        Some((
-            tags,
-            end.code,
-            status.says("<pwg:JobState>Aborted</pwg:JobState>"),
-        ))
-    })();
-    assert_eq!(result, Some((b"ABC".to_vec(), 409, true)));
+fn check_aborted_transfer(recording: impl Fn() -> Option<Vec<Event>>) {
+    for (duplex, expected) in [(true, &b"ABC"[..]), (false, b"AC")] {
+        let result = (|| {
+            let (port, _log) = start(Vec::from([recording()?]))?;
+            let settings = SETTINGS.replace(">true<", &format!(">{duplex}<"));
+            let created = post(port, "/eSCL/ScanJobs", &settings)?;
+            let next = format!("{}/NextDocument", created.field("location")?);
+            let mut tags = Vec::new();
+            for _ in expected {
+                let page = get(port, &next)?;
+                assert_eq!(page.code, 200);
+                assert_eq!(page.field("content-type"), Some("image/jpeg"));
+                assert!(frame_size(&page.body).is_ok());
+                tags.push(*page.body.get(6)?);
+            }
+            let end = get(port, &next)?;
+            let status = get(port, "/eSCL/ScannerStatus")?;
+            Some((
+                tags,
+                end.code,
+                status.says("<pwg:JobState>Aborted</pwg:JobState>"),
+            ))
+        })();
+        assert_eq!(result, Some((expected.to_vec(), 409, true)));
+    }
 }
 
 #[test]
