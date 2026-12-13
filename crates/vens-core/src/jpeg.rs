@@ -136,14 +136,7 @@ pub fn set_height(image: &mut [u8], height: u16) -> Result<(), JpegError> {
     write_height(image, header.height, height)
 }
 
-/// Checks the frame, scan boundaries, and end marker before correcting a scanned page.
-/// Leaves any zero padding after the marker intact.
-///
-/// # Errors
-///
-/// Refuses malformed headers, zero dimensions, and missing end markers without changing the page.
-/// The correction in section 8.4 can remove filler lines but can't add lines to the frame.
-pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
+fn checked_frame(image: &[u8], height: u16) -> Result<FrameHeader, JpegError> {
     let header = frame_header(image, MIN_PAGE_LENGTH)?;
     let count = usize::from(header.components(image)?);
     let size = header.size(image)?;
@@ -164,18 +157,90 @@ pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
             available: size.height,
         });
     }
-    let tail = image
+    Ok(header)
+}
+
+/// Checks the frame, scan boundaries, and end marker before correcting a scanned page.
+/// Leaves any zero padding after the marker intact.
+///
+/// # Errors
+///
+/// Refuses malformed headers, zero dimensions, and missing end markers without changing the page.
+/// The correction in section 8.4 can remove filler lines but can't add lines to the frame.
+pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
+    let header = checked_frame(image, height)?;
+    let (frame, tail) = image
         .get(header.marker..)
         .and_then(|frame| frame.get(MARKER_LENGTH..))
-        .and_then(|body| body.get(header.length..))
+        .and_then(|body| body.split_at_checked(header.length))
         .ok_or(JpegError::Truncated)?;
-    scans(tail, count).ok_or(JpegError::Truncated)?;
+    let fields = frame
+        .get(FRAME_FIELDS_LENGTH..)
+        .ok_or(JpegError::Truncated)?;
+    let (components, _) = fields.as_chunks::<COMPONENT_LENGTH>();
+    let mut pending = frame_components(components).ok_or(JpegError::InvalidSegment {
+        offset: header.marker,
+    })?;
+    scans(tail, components.len(), &mut pending).ok_or(JpegError::Truncated)?;
     write_height(image, header.height, height)
+}
+
+// A zero position denotes an undeclared component or one already consumed by another scan.
+// The positions of the declared components start at one and fit in the frame count byte.
+#[derive(Clone, Copy, Default)]
+struct Component {
+    position: u8,
+    units: u8,
+}
+
+type Components = [Component; 256];
+
+fn frame_components(fields: &[[u8; 3]]) -> Option<Components> {
+    let mut pending = [Component::default(); 256];
+    for (position, &[id, sampling, table]) in (1..=u8::MAX).zip(fields) {
+        let slot = pending.get_mut(usize::from(id))?;
+        let horizontal = sampling >> 4;
+        let vertical = sampling & 15;
+        if slot.position != 0
+            || !(1..=4).contains(&horizontal)
+            || !(1..=4).contains(&vertical)
+            || table > 3
+        {
+            return None;
+        }
+        *slot = Component {
+            position,
+            units: horizontal.checked_mul(vertical)?,
+        };
+    }
+    Some(pending)
+}
+
+// Sections A.2 and B.2.3 constrain the selector order and the number of interleaved units.
+fn select_components(body: &[u8], pending: &mut Components) -> Option<usize> {
+    let [count @ 1..=4, fields @ .., 0, 63, 0] = body else {
+        return None;
+    };
+    let (pairs, rest) = fields.as_chunks::<2>();
+    if pairs.len() != usize::from(*count) || !rest.is_empty() {
+        return None;
+    }
+    let mut last = 0;
+    let mut units = 0_u8;
+    for &[id, tables] in pairs {
+        let component = core::mem::take(pending.get_mut(usize::from(id))?);
+        if component.position <= last || tables & !0x11 != 0 {
+            return None;
+        }
+        last = component.position;
+        units = units.checked_add(component.units)?;
+    }
+    (*count == 1 || units <= 10).then_some(pairs.len())
 }
 
 // Annex B of `ITU-T T.81` places at least one scan between the frame and the end marker.
 // A table or comment can contain marker bytes, so skip it by its declared length.
-fn scans(mut input: &[u8], mut remaining: usize) -> Option<()> {
+fn scans(mut input: &[u8], mut remaining: usize, pending: &mut Components) -> Option<()> {
     loop {
         let [MARKER_PREFIX, marker, rest @ ..] = input else {
             return None;
@@ -196,13 +261,7 @@ fn scans(mut input: &[u8], mut remaining: usize) -> Option<()> {
         let body = segment.get(LENGTH_FIELD..)?;
         input = next;
         if *marker == START_OF_SCAN {
-            let components = usize::from(*body.first()?);
-            if !(1..=4).contains(&components)
-                || length != components.checked_mul(2)?.checked_add(6)?
-            {
-                return None;
-            }
-            remaining = remaining.checked_sub(components)?;
+            remaining = remaining.checked_sub(select_components(body, pending)?)?;
             input = after_scan(input)?;
         }
     }
@@ -210,21 +269,23 @@ fn scans(mut input: &[u8], mut remaining: usize) -> Option<()> {
 
 // FF 00 represents a data byte, and restart markers separate nonempty coded segments.
 fn after_scan(mut bytes: &[u8]) -> Option<&[u8]> {
-    let mut stuffed = false;
+    let mut data = false;
     loop {
-        let offset = bytes.iter().position(|&byte| byte == MARKER_PREFIX)?;
-        let marker = bytes.get(offset..)?;
-        match marker {
-            [_, 0, rest @ ..] => {
-                stuffed = true;
+        match bytes {
+            [] | [_] => return None,
+            [MARKER_PREFIX, 0, rest @ ..] => {
+                data = true;
                 bytes = rest;
             }
-            [_, 0xd0..=0xd7, rest @ ..] if stuffed || offset != 0 => {
-                stuffed = false;
+            [MARKER_PREFIX, 0xd0..=0xd7, rest @ ..] if data => {
+                data = false;
                 bytes = rest;
             }
-            _ if stuffed || offset != 0 => return Some(marker),
-            _ => return None,
+            [MARKER_PREFIX, ..] => return data.then_some(bytes),
+            [_, rest @ ..] => {
+                data = true;
+                bytes = rest;
+            }
         }
     }
 }

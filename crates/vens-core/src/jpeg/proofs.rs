@@ -76,41 +76,175 @@ fn frame_fields() {
 
 #[kani::proof]
 #[kani::unwind(3)]
-fn jpeg_height() {
-    let mut page: [u8; 40] = kani::any();
-    page[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
-    kani::assume((0xc0..=0xc2).contains(&page[3]));
-    page[12..21].copy_from_slice(&[1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
-    let size = match page[11] {
-        1 => {
-            page[15..30]
-                .copy_from_slice(&[0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0]);
-            30
-        }
-        2 => {
-            page[18..35].copy_from_slice(&[
-                0xff, 0xda, 0, 10, 2, 1, 0, 2, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0,
-            ]);
-            35
-        }
-        _ => {
-            page[21..].copy_from_slice(&[
-                0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0,
-            ]);
-            40
+fn grayscale_scan() {
+    let [
+        id,
+        factors,
+        quantizer,
+        selector,
+        tables,
+        first,
+        last,
+        approximation,
+    ]: [u8; 8] = kani::any();
+    let mut page = [
+        0xff,
+        0xd8,
+        0xff,
+        0xc0,
+        0,
+        11,
+        8,
+        1,
+        0,
+        1,
+        0,
+        1,
+        id,
+        factors,
+        quantizer,
+        0xff,
+        0xda,
+        0,
+        8,
+        1,
+        selector,
+        tables,
+        first,
+        last,
+        approximation,
+        0,
+        0xff,
+        0xd9,
+    ];
+    let before = page;
+    let sampling = matches!(factors, 0x11..=0x14 | 0x21..=0x24 | 0x31..=0x34 | 0x41..=0x44);
+    let coding = matches!(tables, 0 | 1 | 16 | 17) && (first, last, approximation) == (0, 63, 0);
+    let valid = sampling && quantizer < 4 && id == selector && coding;
+    assert_eq!(finish_page(&mut page, 255).is_ok(), valid);
+    let i: usize = kani::any();
+    kani::assume(i < page.len());
+    match (valid, i) {
+        (true, 7) => assert_eq!(page[i], 0),
+        (true, 8) => assert_eq!(page[i], 255),
+        _ => assert_eq!(page[i], before[i]),
+    }
+    kani::cover!(
+        valid && id == 0 && factors == 0x44,
+        "noninterleaved maximum factors"
+    );
+    kani::cover!(
+        valid && id == 255 && tables == 17 && quantizer == 3,
+        "largest baseline table numbers"
+    );
+    kani::cover!(
+        sampling && coding && quantizer == 0 && id != selector,
+        "undeclared selector"
+    );
+    kani::cover!(
+        sampling
+            && quantizer == 0
+            && id == selector
+            && tables == 0x20
+            && (first, last, approximation) == (0, 63, 0),
+        "unavailable baseline table"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn color_scan() {
+    let [a, b, c, i, j, k]: [u8; 6] = kani::any();
+    let [x, y, z]: [u8; 3] = kani::any();
+    let frame = [[a, x, 0], [b, y, 1], [c, z, 1]];
+    let units = |byte: u8| {
+        let h = u16::from(byte / 16);
+        let v = u16::from(byte % 16);
+        if (1..=4).contains(&h) && (1..=4).contains(&v) {
+            h * v
+        } else {
+            0
         }
     };
-    let original = page;
+    let (first, second, third) = (units(x), units(y), units(z));
+    let sum = first + second + third;
+    let valid = a != b && a != c && b != c && first > 0 && second > 0 && third > 0;
+    let declared = super::frame_components(&frame);
+    assert_eq!(declared.is_some(), valid);
+    if let Some(mut pending) = declared {
+        let scan = [3, i, 0, j, 0x11, k, 0x11, 0, 63, 0];
+        let selected = super::select_components(&scan, &mut pending);
+        let ordered = (a, b, c) == (i, j, k);
+        assert_eq!(selected, (ordered && sum <= 10).then_some(3));
+        if selected.is_some() {
+            let repeat: u8 = kani::any();
+            assert_eq!(
+                super::select_components(&[1, repeat, 0, 0, 63, 0], &mut pending),
+                None
+            );
+            kani::cover!(a > b && b > c && sum == 10, "ten units in frame order");
+        }
+        kani::cover!(ordered && sum == 11, "eleven interleaved units");
+        kani::cover!(
+            sum == 3 && (i, j, k) == (b, a, c),
+            "permuted color selectors"
+        );
+    }
+    kani::cover!(
+        a == b && x == 17 && y == 17 && z == 17,
+        "duplicate frame label"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn frame_limits() {
+    let mut bytes: [u8; 28] = kani::any();
+    bytes[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    kani::assume(matches!(bytes[3], 0xc0..=0xc2));
     let height: u16 = kani::any();
-    let declared = u16::from_be_bytes([page[4], page[5]]);
-    let padded = u16::from_be_bytes([page[7], page[8]]);
-    let width = u16::from_be_bytes([page[9], page[10]]);
-    let count = u16::from(page[11]);
-    let fits = (1..=3).contains(&count) && declared == 8 + 3 * count;
-    let baseline = page[3] == 0xc0 && page[6] == 8;
-    let valid = baseline && fits && width != 0 && height != 0 && height <= padded;
-    let result = finish_page(&mut page[..size], height);
+    let declared = u16::from_be_bytes([bytes[4], bytes[5]]);
+    let padded = u16::from_be_bytes([bytes[7], bytes[8]]);
+    let width = u16::from_be_bytes([bytes[9], bytes[10]]);
+    let count = bytes[11];
+    let fields = count != 0 && declared == 8 + 3 * u16::from(count);
+    let baseline = bytes[3] == 0xc0 && bytes[6] == 8;
+    let valid = baseline && fields && width > 0 && height > 0 && height <= padded;
+    let result = super::checked_frame(&bytes, height);
     assert_eq!(result.is_ok(), valid);
+    if let Ok(frame) = result {
+        assert_eq!(frame.height, 7);
+        assert_eq!(frame.length, usize::from(declared));
+    }
+    kani::cover!(valid && count == 255, "largest component table");
+    kani::cover!(
+        fields && bytes[3] == 0xc2 && bytes[6] == 8 && height == 1 && padded > 0 && width > 0,
+        "progressive scanner output"
+    );
+    kani::cover!(
+        fields && bytes[3] == 0xc0 && bytes[6] == 12 && height == 1 && padded > 0 && width > 0,
+        "unsupported sample precision"
+    );
+    kani::cover!(
+        baseline && count == 3 && declared == 11,
+        "short component table"
+    );
+    kani::cover!(baseline && fields && width == 0 && height > 0, "zero width");
+    kani::cover!(
+        baseline && fields && width > 0 && padded == 10576 && height == 10577,
+        "one line beyond the frame"
+    );
+}
+
+fn corrected<const N: usize>(mut page: [u8; N]) -> (bool, u16, u16, usize) {
+    let height: u16 = kani::any();
+    let padded: u16 = kani::any();
+    let width: u16 = kani::any();
+    page[7..9].copy_from_slice(&padded.to_be_bytes());
+    page[9..11].copy_from_slice(&width.to_be_bytes());
+    let original = page;
+    let valid = height != 0 && height <= padded && width != 0;
+    assert_eq!(finish_page(&mut page, height).is_ok(), valid);
     if valid {
         assert_eq!(frame_size(&page), Ok(FrameSize { width, height }));
     }
@@ -121,34 +255,46 @@ fn jpeg_height() {
         8 if valid => assert_eq!(page[index], height.to_be_bytes()[1]),
         _ => assert_eq!(page[index], original[index]),
     }
-    kani::cover!(valid && count == 1 && height == 1, "minimum grayscale page");
-    kani::cover!(
-        fits && page[3] == 0xc2 && page[6] == 8 && height == 1 && padded > 0 && width > 0,
-        "progressive scanner output"
-    );
-    kani::cover!(
-        fits && page[3] == 0xc0 && page[6] == 12 && height == 1 && padded > 0 && width > 0,
-        "unsupported sample precision"
-    );
-    kani::cover!(
-        valid && count == 3 && height == 65535,
-        "maximum color height"
-    );
-    kani::cover!(
-        baseline && count == 3 && declared == 11,
-        "short component table"
-    );
-    kani::cover!(baseline && fits && width == 0 && height > 0, "zero width");
-    kani::cover!(valid && index == size - 1, "padding preserved");
-    kani::cover!(valid && height == padded, "no filler lines");
-    kani::cover!(
-        baseline && fits && width > 0 && padded == 10576 && height == 10577,
-        "one line beyond the frame"
-    );
+    (valid, height, padded, index)
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn grayscale_height() {
+    let page = [
+        0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 0, 0, 0, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0,
+        63, 0, 0, 0xff, 0xd9, 0, 0,
+    ];
+    let (valid, height, _, _) = corrected(page);
+    kani::cover!(valid && height == 1, "minimum grayscale page");
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn paired_height() {
+    let page = [
+        0xff, 0xd8, 0xff, 0xc0, 0, 14, 8, 0, 0, 0, 0, 2, 1, 0x11, 0, 2, 0x11, 0, 0xff, 0xda, 0, 10,
+        2, 1, 0, 2, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0,
+    ];
+    let (valid, _, _, _) = corrected(page);
+    kani::cover!(valid, "paired components");
 }
 
 #[kani::proof]
 #[kani::unwind(4)]
+fn jpeg_height() {
+    let page = [
+        0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 0, 0, 0, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 0xff,
+        0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0,
+    ];
+    let (valid, height, padded, index) = corrected(page);
+    kani::cover!(valid && height == 65535, "maximum color height");
+    kani::cover!(valid && index == 39, "padding preserved");
+    kani::cover!(valid && height == padded, "no filler lines");
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
 fn jpeg_truncation() {
     // A comment may contain an end marker that doesn't belong to the page.
     let mut page = [

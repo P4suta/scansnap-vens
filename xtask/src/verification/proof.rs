@@ -236,17 +236,45 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::core(
-        "jpeg::proofs::jpeg_height",
+        "jpeg::proofs::grayscale_scan",
         &[
-            "minimum grayscale page",
+            "noninterleaved maximum factors",
+            "largest baseline table numbers",
+            "undeclared selector",
+            "unavailable baseline table",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::color_scan",
+        &[
+            "ten units in frame order",
+            "eleven interleaved units",
+            "permuted color selectors",
+            "duplicate frame label",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::frame_limits",
+        &[
+            "largest component table",
             "progressive scanner output",
             "unsupported sample precision",
-            "maximum color height",
             "short component table",
             "zero width",
+            "one line beyond the frame",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::grayscale_height",
+        &["minimum grayscale page"],
+    ),
+    Proof::core("jpeg::proofs::paired_height", &["paired components"]),
+    Proof::core(
+        "jpeg::proofs::jpeg_height",
+        &[
+            "maximum color height",
             "padding preserved",
             "no filler lines",
-            "one line beyond the frame",
         ],
     ),
     Proof::core(

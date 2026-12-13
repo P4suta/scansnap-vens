@@ -225,6 +225,107 @@ fn scanner_output_must_use_eight_bit_baseline_coding() {
 }
 
 #[test]
+fn a_scan_must_select_the_declared_component_and_baseline_tables() {
+    // Tables B.2 and B.3 of `ITU-T T.81` constrain the frame and scan fields.
+    for (offset, value) in [
+        (23, 2),
+        (24, 0),
+        (24, 0x50),
+        (24, 0x15),
+        (25, 4),
+        (29, 7),
+        (29, 9),
+        (30, 0),
+        (30, 2),
+        (30, 5),
+        (31, 2),
+        (32, 2),
+        (32, 0x20),
+        (33, 1),
+        (34, 62),
+        (35, 1),
+    ] {
+        let original = replaced(image(0xc0), offset, &[value]);
+        let mut bytes = original;
+        assert!(
+            vens_core::jpeg::finish_page(&mut bytes, 9856).is_err(),
+            "invalid field at {offset}"
+        );
+        assert_eq!(bytes, original);
+    }
+}
+
+fn three_components() -> Vec<u8> {
+    let base = replaced(image(0xc0), COMPONENTS, &[3]);
+    let mut bytes = replaced(base, 15, &[0, 17]).to_vec();
+    bytes.splice(28..33, [0, 12, 3, 1, 0, 2, 0, 3, 0]);
+    bytes.splice(26..26, [2, 0x11, 0, 3, 0x11, 0]);
+    bytes
+}
+
+#[test]
+fn each_component_must_appear_once_in_frame_order_within_a_scan() {
+    for (offset, selectors) in [
+        (26, &[1][..]),
+        (37, &[2, 0, 1]),
+        (37, &[1, 0, 1]),
+        (37, &[1, 0, 4]),
+    ] {
+        let mut original = three_components();
+        for (byte, replacement) in original.iter_mut().skip(offset).zip(selectors) {
+            *byte = *replacement;
+        }
+        let mut bytes = original.clone();
+        assert!(
+            vens_core::jpeg::finish_page(&mut bytes, 9856).is_err(),
+            "selector at {offset}"
+        );
+        assert_eq!(bytes, original);
+    }
+}
+
+#[test]
+fn separate_scans_must_cover_each_component_once() {
+    let mut prefix = three_components();
+    prefix.truncate(32);
+    for (ids, valid) in [([1, 2, 3], true), ([3, 1, 2], true), ([1, 2, 2], false)] {
+        let mut page = prefix.clone();
+        for id in ids {
+            page.extend_from_slice(&[0xff, 0xda, 0, 8, 1, id, 0, 0, 63, 0, 1]);
+        }
+        page.extend_from_slice(&[0xff, 0xd9]);
+        assert_eq!(vens_core::jpeg::finish_page(&mut page, 9856).is_ok(), valid);
+    }
+}
+
+#[test]
+fn an_interleaved_scan_has_at_most_ten_units_per_group() {
+    for (sampling, valid) in [(0x42, true), (0x33, false), (0x44, false)] {
+        let mut page = three_components();
+        page.splice(24..25, [sampling]);
+        let original = page.clone();
+        assert_eq!(vens_core::jpeg::finish_page(&mut page, 9856).is_ok(), valid);
+        if !valid {
+            assert_eq!(page, original);
+        }
+    }
+
+    // Section A.2.2 uses one unit regardless of the factors for a single component.
+    let mut gray = replaced(image(0xc0), 24, &[0x44, 3]);
+    gray = replaced(gray, 32, &[0x11]);
+    assert_eq!(vens_core::jpeg::finish_page(&mut gray, 9856), Ok(()));
+}
+
+#[test]
+fn component_numbers_are_labels_instead_of_positions() {
+    let mut page = three_components();
+    page.splice(23..24, [255]);
+    page.splice(26..27, [0]);
+    page.splice(37..40, [255, 0x10, 0]);
+    assert_eq!(vens_core::jpeg::finish_page(&mut page, 9856), Ok(()));
+}
+
+#[test]
 fn a_scanned_page_needs_space_for_every_component_in_its_frame() {
     let gray = image(0xC0);
     let original = replaced(gray, COMPONENTS, &[3]);
@@ -234,9 +335,7 @@ fn a_scanned_page_needs_space_for_every_component_in_its_frame() {
         Err(JpegError::InvalidSegment { offset: 13 })
     );
     assert_eq!(short, original);
-    let mut color = replaced(original, 15, &[0, 17]).to_vec();
-    color.splice(28..33, [0, 12, 3, 1, 0, 2, 0, 3, 0]);
-    color.splice(26..26, [2, 0x11, 0, 3, 0x11, 0]);
+    let mut color = three_components();
     assert_eq!(vens_core::jpeg::finish_page(&mut color, 9856), Ok(()));
     assert_eq!(components(&color), Ok(3));
 }
