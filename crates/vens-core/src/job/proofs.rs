@@ -53,3 +53,90 @@ fn sequence_exhaustion() {
     kani::cover!(current == 254, "last increment");
     kani::cover!(current == 255, "sequence exhausted");
 }
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn image_identifiers() {
+    use super::ChunkError;
+
+    let request = read();
+    let command = request.command();
+    let page = command.cdb().bytes()[10];
+    let sequence = command.cdb().bytes()[11];
+    let check = kani::any();
+    let status = if check {
+        ScsiStatus::CheckCondition
+    } else {
+        ScsiStatus::Good
+    };
+    let reply: [u8; 3] = kani::any();
+    let length: usize = kani::any();
+    kani::assume(length <= reply.len());
+    let step = request.replied(status, &reply[..length]);
+
+    if length == 0 && check {
+        assert!(
+            matches!(step, Step::Execute(next) if matches!(next.job.phase,
+            Phase::SenseAfterRead { read: super::ImageRead::Empty(_), .. }))
+        );
+    } else if length < 2 {
+        rejected(
+            step,
+            ChunkError::Truncated {
+                expected: 2,
+                actual: length,
+            },
+        );
+    } else if reply[0] != page {
+        rejected(
+            step,
+            ChunkError::PageMismatch {
+                expected: page,
+                actual: reply[0],
+            },
+        );
+    } else if reply[1] != sequence {
+        rejected(
+            step,
+            ChunkError::SequenceMismatch {
+                expected: sequence,
+                actual: reply[1],
+            },
+        );
+    } else if length == 2 {
+        assert!(matches!(step, Step::Execute(_)));
+    } else {
+        let Step::Store(chunk) = step else {
+            panic!("missing matching image");
+        };
+        assert!(matches!(chunk.data(), [byte] if *byte == reply[2]));
+        assert_eq!(chunk.sheet_number(), request.job.sheets);
+        assert!(matches!(request.job.phase, Phase::Read { side, .. } if chunk.side() == side));
+        if check {
+            assert!(
+                matches!(chunk.stored(), Step::Execute(next) if matches!(next.job.phase,
+                Phase::SenseAfterRead { read: super::ImageRead::Stored, .. }))
+            );
+        }
+    }
+    kani::cover!(check && length == 0, "empty check condition");
+    kani::cover!(check && length == 3 && reply[0] != page, "wrong final page");
+    kani::cover!(
+        !check && length == 2 && reply[0] == page && reply[1] != sequence,
+        "wrong sequence"
+    );
+    kani::cover!(
+        check && sequence == 255 && matches!(step, Step::Store(_)),
+        "final chunk"
+    );
+    kani::cover!(!check && matches!(step, Step::Store(_)), "ordinary chunk");
+}
+
+fn rejected(step: Step<'_>, expected: super::ChunkError) {
+    let Step::Execute(end) = step else {
+        panic!("missing cleanup");
+    };
+    assert!(matches!(end.job.phase, Phase::EndJob {
+        outcome: Err(JobError::Chunk(actual))
+    } if actual == expected));
+}
