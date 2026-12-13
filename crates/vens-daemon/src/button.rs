@@ -17,7 +17,7 @@ use vens_net::{
 };
 
 use crate::{
-    capture::{CaptureError, Pdf},
+    capture::Pdf,
     job::{CREATION_HEADROOM_MILLIS, JobEvent, Report, run_reserved},
 };
 
@@ -148,12 +148,8 @@ where
                 ScanError::Job(JobError::Chunk(error)) => {
                     log(&format!("the button scan failed: {error}"));
                 }
-                ScanError::Sink(CaptureError::Image(error)) => {
+                ScanError::Sink(error) => {
                     log(&format!("the button scan failed: {error}"));
-                }
-                ScanError::Sink(CaptureError::Limit) => {
-                    log(&format!("the button scan failed: {failure:?}"));
-                    log("Split the stack into smaller batches.");
                 }
                 ScanError::Job(JobError::Condition(Condition::PaperJam)) => {
                     log("The scanner reported a paper jam (3/80/01).");
@@ -169,7 +165,7 @@ where
                         "The scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them.",
                     );
                 }
-                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {
+                ScanError::Channel(_) | ScanError::Job(_) => {
                     log(&format!("the button scan failed: {failure:?}"));
                 }
             }

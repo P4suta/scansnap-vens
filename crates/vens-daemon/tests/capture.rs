@@ -263,7 +263,9 @@ fn a_stack_over_the_capture_limit_needs_smaller_batches() {
     assert!(over.is_some_and(|(lines, count)| {
         let message = lines.join("\n");
         assert_eq!(count, 0);
-        assert!(message.contains("Limit"), "{message}");
+        assert!(message.contains("256 sides"), "{message}");
+        assert!(message.contains("256 MiB"), "{message}");
+        assert!(!message.contains("Sink("), "{message}");
         message.contains("Split the stack into smaller batches.")
     }));
 }

@@ -16,7 +16,8 @@ use vens_net::scan::PageSink;
 const SCAN_DPI: f32 = 300.0;
 const POINTS_PER_INCH: f32 = 72.0;
 const IMAGE_NAME: Name<'_> = Name(b"Scan");
-const IMAGE_LIMIT: usize = 256 * 1024 * 1024;
+const IMAGE_LIMIT_MIB: usize = 256;
+const IMAGE_LIMIT: usize = IMAGE_LIMIT_MIB * 1024 * 1024;
 const PAGE_LIMIT: usize = 256;
 const CATALOG: Ref = Ref::new(1);
 const PAGE_TREE: Ref = Ref::new(2);
@@ -33,6 +34,23 @@ pub enum CaptureError {
     Dimensions,
     Color(u8),
     Limit,
+}
+
+impl std::fmt::Display for CaptureError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Image(error) => std::fmt::Display::fmt(error, output),
+            Self::Dimensions => output.write_str("a page has zero width or height."),
+            Self::Color(count) => write!(
+                output,
+                "the image has {count} components.\nButton capture supports grayscale and RGB images."
+            ),
+            Self::Limit => write!(
+                output,
+                "a button scan can contain up to {PAGE_LIMIT} sides and {IMAGE_LIMIT_MIB} MiB of image data.\nSplit the stack into smaller batches."
+            ),
+        }
+    }
 }
 
 /// Gathers the corrected sides of a scan as individual pages without re-encoding their images.
