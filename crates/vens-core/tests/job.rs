@@ -337,6 +337,32 @@ fn a_partial_prefix_cannot_stand_for_an_empty_check_condition() {
 }
 
 #[test]
+fn a_zero_height_never_finishes_a_side() {
+    for size in [pixel_size(0), [[0, 0].to_vec(), pixel_size(0)].concat()] {
+        let replies = with(
+            setup(),
+            &[
+                (GOOD, Vec::new()),
+                (CHECK, [0, 0, 0xFF].to_vec()),
+                (GOOD, sense(END_OF_SIDE)),
+                (GOOD, size),
+                (GOOD, Vec::new()),
+            ],
+        );
+        assert_eq!(
+            drive(&replies).get(10..),
+            Some(
+                [
+                    Seen::Op(0xD6),
+                    Seen::Failed(JobError::HeightOutOfRange { lines: 0 }),
+                ]
+                .as_slice()
+            )
+        );
+    }
+}
+
+#[test]
 fn an_empty_chute_fails_before_the_job_starts() {
     let replies = [
         (GOOD, Vec::new()),

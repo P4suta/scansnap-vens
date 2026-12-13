@@ -1,3 +1,5 @@
+use core::num::NonZeroU16;
+
 use crate::{
     command::ScsiStatus,
     image::{Chunk, ChunkError, PixelSize, PixelSizeError},
@@ -97,7 +99,7 @@ pub struct Storing<'reply> {
 pub struct Finishing {
     job: Job,
     side: Side,
-    height: u16,
+    height: NonZeroU16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,13 +268,13 @@ impl Job {
 
     fn after_pixel_size(self, data: &[u8], side: Side) -> Step<'static> {
         match PixelSize::decode(data).map(|size| size.real_height()) {
-            Ok(lines) => match u16::try_from(lines) {
-                Ok(height) => Step::Finish(Finishing {
+            Ok(lines) => match u16::try_from(lines).ok().and_then(NonZeroU16::new) {
+                Some(height) => Step::Finish(Finishing {
                     job: self,
                     side,
                     height,
                 }),
-                Err(_) => self.fail(JobError::HeightOutOfRange { lines }),
+                None => self.fail(JobError::HeightOutOfRange { lines }),
             },
             Err(error) => self.fail(JobError::PixelSize(error)),
         }
@@ -416,7 +418,7 @@ impl Finishing {
 
     #[must_use]
     pub const fn height(&self) -> u16 {
-        self.height
+        self.height.get()
     }
 
     #[must_use]
