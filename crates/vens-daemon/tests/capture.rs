@@ -72,6 +72,16 @@ fn a_scan_at_three_hundred_dots_per_inch_preserves_its_physical_size() {
 }
 
 #[test]
+fn a_zero_height_cannot_create_a_document_page() {
+    let mut pdf = Pdf::default();
+    assert_eq!(pdf.append(0, Side::Front, FRAME), Ok(()));
+    assert_eq!(
+        pdf.finish(0, Side::Front, 0),
+        Err(vens_daemon::capture::CaptureError::Dimensions)
+    );
+}
+
+#[test]
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
         let output = tempfile::tempdir().ok()?;
