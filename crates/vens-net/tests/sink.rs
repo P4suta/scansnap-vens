@@ -143,6 +143,28 @@ fn each_finished_side_becomes_one_file_with_the_corrected_height() {
 
 #[cfg(unix)]
 #[test]
+fn published_images_inherit_the_normal_creation_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let modes = (|| {
+        let scratch = Scratch::create("permissions").ok()?;
+        let reference = fs::File::create_new(scratch.0.join("reference")).ok()?;
+        let mut sink = DirectorySink::new(scratch.0.clone());
+        sink.append(0, Side::Front, &IMAGE).ok()?;
+        sink.finish(0, Side::Front, 9856).ok()?;
+        let file = fs::metadata(sink.written().first()?).ok()?;
+        Some((
+            file.permissions().mode(),
+            reference.metadata().ok()?.permissions().mode(),
+        ))
+    })();
+    assert!(
+        modes.is_some_and(|(image, reference)| image == reference),
+        "{modes:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_short_write_leaves_only_the_completed_side() {
     const CHILD: &str = "VENS_TEST_LIMITED_WRITER";
     if env::var_os(CHILD).is_none() {
