@@ -25,29 +25,25 @@ impl Stream for Peer {
     type Error = ();
 
     fn send(&mut self, bytes: &[u8]) -> Result<(), ()> {
-        assert_eq!(self.step, 1);
-        assert_eq!(bytes[16..22], self.host.mac.octets());
-        match self.reply {
+        let valid = match self.reply {
             Reply::Status { .. } => {
-                assert_eq!(bytes.len(), 64);
-                assert_eq!(bytes[24..28], self.host.address.octets());
-                assert_eq!(bytes[36..40], 48_u32.to_be_bytes());
-                assert_eq!(bytes[48..58], [0xc2, 0, 0, 0, 0, 0, 0, 0, 48, 0]);
+                bytes.len() == 64
+                    && bytes[24..28] == self.host.address.octets()
+                    && bytes[36..40] == 48_u32.to_be_bytes()
+                    && bytes[48..58] == [0xc2, 0, 0, 0, 0, 0, 0, 0, 48, 0]
             }
             Reply::Reservation { registered, .. } => {
-                assert_eq!(bytes.len(), 128);
-                assert_eq!(bytes[8..12], 0x11_u32.to_be_bytes());
-                assert_eq!(bytes[36..44], [0; 8]);
-                assert_eq!(bytes[44..48], self.host.address.octets());
-                assert_eq!(
-                    bytes[48..52],
-                    u32::from(self.host.trigger_port.number()).to_be_bytes()
-                );
-                assert_eq!(bytes[100..107], [7, 234, 1, 1, 0, 0, 0]);
-                assert_eq!(bytes[108..116], registered);
-                assert_eq!(bytes[116..120], [0; 4]);
+                bytes.len() == 128
+                    && bytes[8..12] == 0x11_u32.to_be_bytes()
+                    && bytes[36..44] == [0; 8]
+                    && bytes[44..48] == self.host.address.octets()
+                    && bytes[48..52] == u32::from(self.host.trigger_port.number()).to_be_bytes()
+                    && bytes[100..107] == [7, 234, 1, 1, 0, 0, 0]
+                    && bytes[108..116] == registered
+                    && bytes[116..120] == [0; 4]
             }
-        }
+        };
+        assert!(self.step == 1 && valid && bytes[16..22] == self.host.mac.octets());
         self.step = 2;
         Ok(())
     }
@@ -105,15 +101,14 @@ fn host() -> Host {
     }
 }
 
-// Sections 2.1 and 7.3 give the source of the identifier used for the reservation.
-#[kani::proof]
-#[kani::unwind(11)]
-fn registration_status() {
+// Both proofs exercise the same command channel for all reply lengths that fit.
+fn read_status(
+    bytes: [u8; 64],
+    length: u8,
+    status: u32,
+) -> Result<super::Prepared, PrepareError<()>> {
     let host = host();
-    let bytes: [u8; 64] = kani::any();
-    let length: u8 = kani::any();
     kani::assume(length <= 64);
-    let status: u32 = kani::any();
     let open = |reply| Peer {
         host,
         reply,
@@ -129,56 +124,78 @@ fn registration_status() {
     };
     let prepared = prepare(&mut channel);
     assert_eq!(channel.into_stream().step, 4);
+    prepared
+}
+
+// Section 7.3 rules out a sense request before the host reserves the scanner.
+#[kani::proof]
+#[kani::unwind(11)]
+fn registration_refusal() {
+    use super::ScsiStatus;
+
+    let status: u32 = kani::any();
+    kani::assume(status != 0);
+    let length = kani::any();
+    let prepared = read_status(kani::any(), length, status);
+    let expected = match status {
+        2 => ScsiStatus::CheckCondition,
+        8 => ScsiStatus::Busy,
+        _ => ScsiStatus::Unrecognized(status),
+    };
+    assert_eq!(prepared, Err(PrepareError::StatusRefused(expected)));
+    kani::cover!(status == 2 && length == 48, "no sense before reservation");
+    kani::cover!(status == 8 && length == 48, "busy status before reserve");
+    kani::cover!(
+        status == 0x0001_0002 && length == 64,
+        "unknown status with check condition low bits"
+    );
+}
+
+// Section 2.1 gives the source of the identifier used for the reservation.
+#[kani::proof]
+#[kani::unwind(11)]
+fn registration_status() {
+    let bytes: [u8; 64] = kani::any();
+    let length = kani::any();
+    let prepared = read_status(bytes, length, 0);
     let mut registered = [0; 8];
     registered.copy_from_slice(&bytes[32..40]);
-    if status != 0 {
-        assert!(matches!(prepared, Err(PrepareError::StatusRefused(_))));
-        if status == 2 {
-            assert_eq!(
-                prepared,
-                Err(PrepareError::StatusRefused(
-                    super::ScsiStatus::CheckCondition
-                ))
-            );
-            kani::cover!(length == 48, "no sense before reservation");
-        }
-        kani::cover!(status == 8 && length == 48, "busy status before reserve");
-    } else if length < 48 {
-        assert!(matches!(prepared, Err(PrepareError::Status(_))));
-        kani::cover!(length == 47, "truncated status before reserve");
+    let paper = match (bytes[3] >> 7, bytes[2] >> 7) {
+        (0, _) => PaperPath::TopChute,
+        (1, 1) => PaperPath::FrontSlot,
+        _ => PaperPath::Absent,
+    };
+    let expected = if length < 48 {
+        Err(PrepareError::Status(super::StatusError::Truncated {
+            expected: 48,
+            actual: usize::from(length),
+        }))
     } else if registered == [255; 8] {
-        assert_eq!(prepared, Err(PrepareError::NotRegistered));
-        kani::cover!(
-            bytes[40] != 255 && length == 64,
-            "extra bytes cannot register a host"
-        );
+        Err(PrepareError::NotRegistered)
     } else {
-        let Ok(prepared) = prepared else {
-            panic!("missing registration")
-        };
-        let paper = match (bytes[3] >> 7, bytes[2] >> 7) {
-            (0, _) => PaperPath::TopChute,
-            (1, 1) => PaperPath::FrontSlot,
-            _ => PaperPath::Absent,
-        };
+        Ok(super::Prepared {
+            host_id: super::HostId::new(registered),
+            paper,
+        })
+    };
+    assert_eq!(prepared, expected);
+    if let Ok(prepared) = prepared {
         assert_eq!(prepared.paper(), paper);
         assert_eq!(prepared.host_id().bytes(), registered);
-        assert_eq!(
-            prepared,
-            super::Prepared {
-                host_id: super::HostId::new(registered),
-                paper
-            }
-        );
-        kani::cover!(
-            length == 48 && registered[0] == 255,
-            "nonempty registration starting with FF"
-        );
-        kani::cover!(
-            length == 50 && registered == [0; 8],
-            "zero identifier with extended status"
-        );
     }
+    kani::cover!(length == 47, "truncated status before reserve");
+    kani::cover!(
+        registered == [255; 8] && bytes[40] != 255 && length == 64,
+        "extra bytes cannot register a host"
+    );
+    kani::cover!(
+        length == 48 && registered[0] == 255 && prepared.is_ok(),
+        "nonempty registration starting with FF"
+    );
+    kani::cover!(
+        length == 50 && registered == [0; 8],
+        "zero identifier with extended status"
+    );
 }
 
 // The status proof establishes the input for every accepted reply.

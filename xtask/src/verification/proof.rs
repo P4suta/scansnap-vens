@@ -55,10 +55,16 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::network(
-        "session::registration::registration_status",
+        "session::registration::registration_refusal",
         &[
             "no sense before reservation",
             "busy status before reserve",
+            "unknown status with check condition low bits",
+        ],
+    ),
+    Proof::network(
+        "session::registration::registration_status",
+        &[
             "truncated status before reserve",
             "extra bytes cannot register a host",
             "nonempty registration starting with FF",

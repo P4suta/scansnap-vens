@@ -94,7 +94,9 @@ The network checks cover discovery, reservation replies, command headers, [recei
 The [wire checks](../crates/vens-core/src/wire/proofs.rs) vary every write offset, source length through 16 bytes, and destination length through 128 bytes.
 They also cover four-byte reads at every offset in packets up to 40 bytes long.
 The [registration checks](../crates/vens-net/src/session/registration.rs) vary all 64 status bytes, all lengths through 64 bytes, and the full command status word.
-They check that the reservation carries the prepared host ID for every address, port, paper state, and reservation result.
+Before reservation, the host must report all 32 bits of an unknown status without requesting sense data.
+For a successful command with a short reply, the error must give both the required and received lengths.
+The reservation must carry the prepared host ID for every address, port, paper state, and reservation result.
 The session proof uses January 1, 2026.
 The job proof compares every supported timestamp with the [host profile](../crates/vens-core/src/job/specification/station.rs).
 The [request check](../crates/vens-core/src/command/proofs.rs) compares all 64 header bytes for 6-byte, 10-byte, and 12-byte commands.
