@@ -462,29 +462,147 @@ fn feed_and_registration() {
     kani::cover!(host[7] == 0 && host[0] == 255, "registered host");
 }
 
-fn setup_command(accepted: u8) -> Option<(Awaiting, Phase)> {
-    let awaiting = |step: Step<'_>| {
-        let Step::Execute(request) = step else {
-            return None;
-        };
-        Some(request)
+// The state after each successful step in section 8.1 is the premise of the next step.
+fn setup_command(accepted: u8) -> Awaiting {
+    let phase = match accepted {
+        0 => Phase::CancelRead,
+        1 => Phase::PreRead,
+        2 => Phase::Parameters,
+        3 => Phase::Status,
+        4 => Phase::Start,
+        5 => Phase::NextSheet,
+        _ => panic!("outside setup"),
     };
-    let advance = |current: Awaiting| awaiting(current.replied(ScsiStatus::Good, &[]));
-    let cancel = awaiting(super::start())?;
-    let pre_read = advance(cancel)?;
-    let parameters = advance(pre_read)?;
-    let status = advance(parameters)?;
-    let start = awaiting(status.replied(ScsiStatus::Good, &[0; 48]))?;
-    let feed = awaiting(start.replied(ScsiStatus::Good, &[0; 8]))?;
-    Some(match accepted {
-        0 => (cancel, Phase::CancelRead),
-        1 => (pre_read, Phase::PreRead),
-        2 => (parameters, Phase::Parameters),
-        3 => (status, Phase::Status),
-        4 => (start, Phase::Start),
-        5 => (feed, Phase::NextSheet),
-        _ => return None,
-    })
+    Awaiting {
+        job: Job {
+            phase,
+            stage: if accepted == 5 {
+                Stage::Running
+            } else {
+                Stage::Setup
+            },
+            sheet: super::SheetIndex::FIRST,
+            sheets: 0,
+            no_data: 0,
+            busy: 0,
+        },
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn setup_sequence() {
+    assert_eq!(super::start(), Step::Execute(setup_command(0)));
+    let accepted: u8 = kani::any();
+    kani::assume(accepted < 5);
+    let mut request = setup_command(accepted);
+    request.job.busy = kani::any();
+    let data: &[u8] = match accepted {
+        3 => &[0; 48],
+        4 => &[0; 8],
+        _ => &[],
+    };
+    let next = request.replied(ScsiStatus::Good, data);
+    assert_eq!(next, Step::Execute(setup_command(accepted + 1)));
+    kani::cover!(accepted == 0, "cancel before pre-read");
+    kani::cover!(
+        accepted == 3 && request.job.busy == 100,
+        "ready after busy status"
+    );
+    kani::cover!(accepted == 4, "start enters running stage");
+}
+
+fn on_wire(awaiting: Awaiting) -> super::specification::requests::Operation {
+    use crate::{Ipv4Address, MacAddress};
+
+    let command = awaiting.command();
+    let header = command
+        .request(MacAddress::new(kani::any()), Ipv4Address::new(kani::any()))
+        .encode();
+    let Some(operation) = super::specification::requests::decode(&header, command.payload()) else {
+        panic!("unsupported scan request");
+    };
+    operation
+}
+
+#[kani::proof]
+#[kani::unwind(21)]
+fn command_profile() {
+    use super::specification::requests::Operation;
+
+    let index: u8 = kani::any();
+    kani::assume(index < 6);
+    let request = setup_command(index);
+    let expected = [
+        Operation::Cancel,
+        Operation::PreRead,
+        Operation::Parameters,
+        Operation::Status,
+        Operation::Start,
+        Operation::Feed,
+    ];
+    assert_eq!(on_wire(request), expected[usize::from(index)]);
+    kani::cover!(index == 0, "cancel before settings");
+    kani::cover!(index == 1, "pre-read settings");
+    kani::cover!(index == 2, "automatic color parameters");
+    kani::cover!(index == 3, "status before start");
+    kani::cover!(index == 4, "start with matching transfer lengths");
+    kani::cover!(
+        index == 5 && request.job.stage == Stage::Running,
+        "first feed after start"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn end_requests() {
+    use super::specification::requests::Operation;
+
+    let mut feed = read();
+    feed.job.phase = Phase::NextSheet;
+    let Step::Execute(sense) = feed.replied(ScsiStatus::CheckCondition, &[]) else {
+        panic!("missing feed diagnosis");
+    };
+    assert_eq!(on_wire(sense), Operation::Sense);
+    let Step::Execute(end) = sense.replied(
+        ScsiStatus::Good,
+        &[0x70, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 3],
+    ) else {
+        panic!("missing end command");
+    };
+    assert_eq!(on_wire(end), Operation::End);
+    kani::cover!(end.prior_failure().is_none(), "end without another feed");
+}
+
+#[kani::proof]
+#[kani::unwind(17)]
+fn image_requests() {
+    use super::specification::{Position, requests::Operation};
+
+    let at: Position = kani::any();
+    let page = at.page();
+    let side = if at.back { Side::Back } else { Side::Front };
+    let (sheet, sequence) = crate::scan::counters(at.sheets, at.sequence);
+    let command = |phase| Awaiting {
+        job: Job {
+            phase,
+            sheet,
+            sheets: at.sheets,
+            ..read().job
+        },
+    };
+    let image = on_wire(command(Phase::Read { side, sequence }));
+    let size = on_wire(command(Phase::PixelSize { side }));
+    assert_eq!(
+        image,
+        Operation::Image {
+            page,
+            sequence: at.sequence
+        }
+    );
+    assert_eq!(size, Operation::Measure { page });
+    kani::cover!(page == 255 && at.sequence == 255, "last sequence on back");
+    kani::cover!(at.sheets == 128 && page == 0, "measure after wrap");
 }
 
 #[kani::proof]
@@ -492,38 +610,56 @@ fn setup_command(accepted: u8) -> Option<(Awaiting, Phase)> {
 fn setup_boundary() {
     let accepted: u8 = kani::any();
     kani::assume(accepted <= 5);
-    let Some((request, phase)) = setup_command(accepted) else {
-        panic!("missing setup command");
-    };
-    assert!(request.job.phase == phase);
+    let request = setup_command(accepted);
     let started = accepted == 5;
     let Step::Execute(sense) = request.replied(ScsiStatus::CheckCondition, &[]) else {
         panic!("missing sense after refusal");
     };
-    assert!(matches!(
-        (started, sense.job.phase),
-        (false, Phase::SenseAfterRefusal) | (true, Phase::SenseAfterNextSheet)
-    ));
+    let diagnosis = Awaiting {
+        job: Job {
+            phase: if started {
+                Phase::SenseAfterNextSheet
+            } else {
+                Phase::SenseAfterRefusal
+            },
+            stage: if started {
+                Stage::Running
+            } else {
+                Stage::Setup
+            },
+            busy: 0,
+            ..request.job
+        },
+    };
+    assert_eq!(sense, diagnosis);
     let unavailable = kani::any();
     let code = kani::any();
-    let (status, error) = if unavailable {
-        (ScsiStatus::CheckCondition, JobError::SenseUnavailable)
+    let (failure, error) = if unavailable {
+        (
+            diagnosis.replied(ScsiStatus::CheckCondition, &[]),
+            JobError::SenseUnavailable,
+        )
     } else {
         (
-            ScsiStatus::Unrecognized(code),
+            diagnosis.replied(ScsiStatus::Unrecognized(code), &[]),
             JobError::Refused { status: code },
         )
     };
-    let failure = sense.replied(status, &[]);
     assert!(matches!(failure, Step::Execute(_)) == started);
     let result = if started {
         let Step::Execute(cleanup) = failure else {
             panic!("missing cleanup after feed refusal");
         };
-        assert!(
-            matches!(cleanup.job.phase, Phase::EndJob { outcome: Err(first) } if first == error)
-        );
-        cleanup.replied(ScsiStatus::Good, &[])
+        let end = Awaiting {
+            job: Job {
+                phase: Phase::EndJob {
+                    outcome: Err(error),
+                },
+                ..diagnosis.job
+            },
+        };
+        assert_eq!(cleanup, end);
+        end.replied(ScsiStatus::Good, &[])
     } else {
         failure
     };

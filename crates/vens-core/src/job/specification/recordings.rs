@@ -4,6 +4,7 @@ extern crate std;
 use core::str::Lines;
 use std::{format, string::String, vec::Vec};
 
+use super::requests::{Operation, decode};
 use super::{
     End, Feed, Finding, Height, Origin, Position, Read, Recovery, Reply, Sense, diagnose,
     dimensions, end, preflight, read, recover, unique,
@@ -29,7 +30,6 @@ fn compare<T: Copy + PartialEq + core::fmt::Debug>(actual: T, expected: T) -> Ch
 struct Recording<'a>(Lines<'a>);
 
 struct Exchange {
-    cdb: [u8; 12],
     status: u32,
     data: Vec<u8>,
 }
@@ -75,21 +75,14 @@ impl Recording<'_> {
         Ok(())
     }
 
-    fn command(&mut self, opcode: u8) -> Check<Exchange> {
+    fn command(&mut self, expected: Operation) -> Check<Exchange> {
         let request = self.packet("command >")?;
-        let cdb: [u8; 12] = request
-            .get(48..60)
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or("missing CDB")?;
-        compare(cdb[0], opcode)?;
-        compare(request.len(), 64)?;
-        compare(request.get(4..8), Some(b"VENS".as_slice()))?;
-        let outgoing = word(&request, 40)?;
-        if outgoing != 0 {
-            let data = self.packet("command >")?;
-            compare(usize::try_from(outgoing), Ok(data.len()))?;
-        }
-        compare(word(&request, 0)?.checked_sub(64), Some(outgoing))?;
+        let payload = if word(&request, 40)? == 0 {
+            Vec::new()
+        } else {
+            self.packet("command >")?
+        };
+        compare(decode(&request, &payload), Some(expected))?;
         let header = self.packet("command <")?;
         compare(header.len(), 40)?;
         compare(header.get(4..8), Some(b"VENS".as_slice()))?;
@@ -104,20 +97,19 @@ impl Recording<'_> {
         };
         compare(usize::try_from(count), Ok(data.len()))?;
         Ok(Exchange {
-            cdb,
             status: word(&header, 12)?,
             data,
         })
     }
 
-    fn good(&mut self, opcode: u8) -> Check<Exchange> {
-        let exchange = self.command(opcode)?;
+    fn good(&mut self, expected: Operation) -> Check<Exchange> {
+        let exchange = self.command(expected)?;
         compare(exchange.status, 0)?;
         Ok(exchange)
     }
 
     fn paper(&mut self, expected: Feed) -> Check<()> {
-        let status = self.good(0xc2)?;
+        let status = self.good(Operation::Status)?;
         let [_, _, feed, chute, ..] = status.data.as_slice() else {
             return Err("missing sensors".into());
         };
@@ -129,7 +121,7 @@ impl Recording<'_> {
     }
 
     fn diagnosis(&mut self, expected: Finding) -> Check<()> {
-        let response = self.good(3)?;
+        let response = self.good(Operation::Sense)?;
         let [
             format,
             _,
@@ -164,7 +156,6 @@ impl Recording<'_> {
 
     fn side(&mut self, page: u8, temporary: u8, lines: u32) -> Check<()> {
         let back = page & 1 != 0;
-        let window = if back { 0x80 } else { 0 };
         let position = Position {
             sheets: u32::from(page / 2),
             back,
@@ -174,11 +165,7 @@ impl Recording<'_> {
         let busy: u8 = if page == 0 { 14 } else { 0 };
         let final_read = busy.checked_add(temporary).ok_or("too many reads")?;
         for attempt in 0..=final_read {
-            let image = self.command(0x28)?;
-            compare(
-                image.cdb,
-                [0x28, 0, 0, 0, 0, window, 0x30, 0, 0, 0, page, 0],
-            )?;
+            let image = self.command(Operation::Image { page, sequence: 0 })?;
             let [number, sequence, data @ ..] = image.data.as_slice() else {
                 return Err("missing image prefix".into());
             };
@@ -213,11 +200,7 @@ impl Recording<'_> {
                 Ok(action),
             )?;
         }
-        let size = self.good(0x28)?;
-        compare(
-            size.cdb,
-            [0x28, 0, 0x80, 0, 0, window, 0, 0, 32, 0, page, 0],
-        )?;
+        let size = self.good(Operation::Measure { page })?;
         let mut bytes = [0; 34];
         compare(size.data.len(), 32)?;
         bytes
@@ -246,14 +229,14 @@ fn recorded_scan(source: &str, sheets: &[(u8, u32)]) -> Check<()> {
     recording.paper(expected)?;
     recording.frame("control >", 128, 0x11)?;
     recording.frame("control <", 20, 0)?;
-    for opcode in [0xd8, 0xe9, 0xd4] {
-        recording.good(opcode)?;
+    for operation in [Operation::Cancel, Operation::PreRead, Operation::Parameters] {
+        recording.good(operation)?;
     }
     recording.paper(expected)?;
     if !sheets.is_empty() {
-        recording.good(0xd5)?;
+        recording.good(Operation::Start)?;
         for (index, &(temporary, lines)) in sheets.iter().enumerate() {
-            recording.good(0xe0)?;
+            recording.good(Operation::Feed)?;
             let front = u8::try_from(index)
                 .ok()
                 .and_then(|sheet| sheet.checked_mul(2))
@@ -261,13 +244,13 @@ fn recorded_scan(source: &str, sheets: &[(u8, u32)]) -> Check<()> {
             recording.side(front, temporary, lines)?;
             recording.side(front | 1, 0, lines)?;
         }
-        compare(recording.command(0xe0)?.status, 2)?;
+        compare(recording.command(Operation::Feed)?.status, 2)?;
         recording.diagnosis(Finding::Empty)?;
         compare(
             unique(recover(Origin::Feed, Finding::Empty, 0)),
             Ok(Recovery::EndStack),
         )?;
-        let done = recording.command(0xd6)?;
+        let done = recording.command(Operation::End)?;
         compare(unique(end(done.status, 0, false)), Ok(End::Complete))?;
     }
     recording.frame("control >", 32, 0x12)?;
@@ -291,6 +274,25 @@ const STACK: &[(u8, u32)] = &[(1, 3648), (2, 3656), (1, 3648)];
 #[test]
 fn the_recorded_stack_retries_read_without_losing_the_next_sheet() {
     assert_eq!(recorded_scan(THREE, STACK), Ok(()));
+}
+
+#[test]
+fn top_chute_commands_cannot_use_another_profile_or_transfer_length() {
+    // Section 8.2 distinguishes the front slot from the tested top chute settings.
+    for (recorded, changed) in [
+        ("000043500500", "000044100500"),
+        ("000301018800c180", "000601010000c180"),
+        ("012c012c0582", "025802580582"),
+        ("0000a5430400", "0000a5400400"),
+        ("0000000c00300000", "0000000c00003000"),
+        ("030000001200", "030000001100"),
+        ("d50000000808", "d50000000008"),
+        ("d600000000000000", "d600000100000000"),
+    ] {
+        let altered = THREE.replacen(recorded, changed, 1);
+        assert_ne!(altered, THREE);
+        assert!(recorded_scan(&altered, STACK).is_err(), "{changed}");
+    }
 }
 
 #[test]

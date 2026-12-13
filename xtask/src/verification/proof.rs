@@ -10,6 +10,15 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "job::specification::requests::unique_top_chute_settings",
+        &[
+            "one top chute pre-read",
+            "one automatic color window",
+            "different pre-read length",
+            "front slot parameters",
+        ],
+    ),
+    Proof::core(
         "job::specification::proofs::preflight_partition",
         &[
             "short status with apparent paper",
@@ -168,6 +177,30 @@ const PROOFS: &[Proof] = &[
             "fresh budget at clock ceiling",
             "answer before missed rounds",
         ],
+    ),
+    Proof::core(
+        "job::proofs::setup_sequence",
+        &[
+            "cancel before pre-read",
+            "ready after busy status",
+            "start enters running stage",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::command_profile",
+        &[
+            "cancel before settings",
+            "pre-read settings",
+            "automatic color parameters",
+            "status before start",
+            "start with matching transfer lengths",
+            "first feed after start",
+        ],
+    ),
+    Proof::core("job::proofs::end_requests", &["end without another feed"]),
+    Proof::core(
+        "job::proofs::image_requests",
+        &["last sequence on back", "measure after wrap"],
     ),
     Proof::core(
         "job::proofs::setup_boundary",
