@@ -59,28 +59,61 @@ fn the_session_replays_three_sheets_in_feed_order_at_their_recorded_heights() {
     );
 }
 
+fn interrupted_stack(
+    recording: Option<Vec<Event>>,
+    tail: &[u8],
+) -> Option<vens_emulator::session::Outcome> {
+    let recording = recording?;
+    let run = replay_session(&recording, HOST_ADDRESS)?;
+    let recorded = recording
+        .iter()
+        .filter(|event| event.channel != Channel::Discovery);
+    assert_eq!(run.finished, (true, true));
+    assert!(run.order.iter().eq(recorded));
+    let sent = run
+        .order
+        .iter()
+        .filter(|event| event.direction == Direction::Sent)
+        .filter_map(|event| match event.channel {
+            Channel::Command => event.bytes.get(48).copied(),
+            Channel::Control => event.bytes.get(11).copied(),
+            Channel::Discovery => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(sent.ends_with(tail), "{sent:?}");
+    let saved = run
+        .images
+        .iter()
+        .map(|(sheet, side, image)| (*sheet, *side, image.get(6).copied()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        saved,
+        [
+            (0, Side::Front, Some(b'A')),
+            (0, Side::Back, Some(b'B')),
+            (1, Side::Front, Some(b'C')),
+        ]
+    );
+    Some(run.outcome)
+}
+
 #[test]
 fn a_repeated_front_requires_sense_before_ending_and_releasing() {
-    let replayed = vens_emulator::repeated_front()
-        .and_then(|recording| replay_session(&recording, HOST_ADDRESS));
+    use vens_core::{image::ChunkError, job::JobError};
+    use vens_net::{
+        scan::ScanError,
+        session::{JobFailure, SessionError},
+    };
+
     assert_eq!(
-        replayed.map(|run| {
-            let commands = run
-                .order
-                .iter()
-                .filter(|event| {
-                    event.channel == Channel::Command && event.direction == Direction::Sent
-                })
-                .filter_map(|event| event.bytes.get(48).copied())
-                .collect::<Vec<_>>();
-            (
-                run.outcome.is_err(),
-                run.images.len(),
-                commands.ends_with(&[0x28, 0x03, 0xD6]),
-                run.finished,
-            )
-        }),
-        Some((true, 3, true, (true, true)))
+        interrupted_stack(vens_emulator::repeated_front(), &[0x28, 3, 0xd6, 0x12]),
+        Some(Err(SessionError::Job(JobFailure::Scan {
+            failure: ScanError::Job(JobError::Chunk(ChunkError::PageMismatch {
+                expected: 3,
+                actual: 2,
+            })),
+            release: Ok(()),
+        })))
     );
 }
 
@@ -92,41 +125,15 @@ fn an_incomplete_back_ends_the_job_after_measurement_and_releases_the_scanner() 
         session::{JobFailure, SessionError},
     };
 
-    let observed = vens_emulator::incomplete_back().and_then(|recording| {
-        let run = replay_session(&recording, HOST_ADDRESS)?;
-        let recorded = recording
-            .iter()
-            .filter(|event| event.channel != Channel::Discovery);
-        let sent = run
-            .order
-            .iter()
-            .filter(|event| event.direction == Direction::Sent)
-            .filter_map(|event| match event.channel {
-                Channel::Command => event.bytes.get(48).copied(),
-                Channel::Control => event.bytes.get(11).copied(),
-                Channel::Discovery => None,
-            })
-            .collect::<Vec<_>>();
-        Some((
-            run.outcome,
-            run.images.len(),
-            run.finished,
-            run.order.iter().eq(recorded),
-            sent.ends_with(&[0x28, 3, 0x28, 0xd6, 0x12]),
-        ))
-    });
     assert_eq!(
-        observed,
-        Some((
-            Err(SessionError::Job(JobFailure::Scan {
-                failure: ScanError::Sink(JpegError::Truncated),
-                release: Ok(()),
-            })),
-            3,
-            (true, true),
-            true,
-            true
-        ))
+        interrupted_stack(
+            vens_emulator::incomplete_back(),
+            &[0x28, 3, 0x28, 0xd6, 0x12]
+        ),
+        Some(Err(SessionError::Job(JobFailure::Scan {
+            failure: ScanError::Sink(JpegError::Truncated),
+            release: Ok(()),
+        })))
     );
 }
 
