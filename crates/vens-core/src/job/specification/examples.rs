@@ -49,6 +49,27 @@ fn the_real_length_excludes_padding_and_the_secondary_length() {
 }
 
 #[test]
+fn both_measurement_layouts_accept_the_full_nonzero_height_range() {
+    use super::{Height, dimensions};
+
+    for (lines, expected) in [
+        (0_u32, Height::OutOfRange(0)),
+        (1, Height::Lines(1)),
+        (65535, Height::Lines(65535)),
+        (65536, Height::OutOfRange(65536)),
+        (u32::MAX, Height::OutOfRange(u32::MAX)),
+    ] {
+        for (length, offset) in [(32, 12), (34, 14)] {
+            let mut data = [0xff; 34];
+            for (byte, source) in data.iter_mut().skip(offset).zip(lines.to_be_bytes()) {
+                *byte = source;
+            }
+            assert_eq!(unique(dimensions(length, &data)), Ok(expected));
+        }
+    }
+}
+
+#[test]
 fn the_exit_sensor_never_decides_where_a_sheet_is() {
     use super::{Feed, preflight};
 
