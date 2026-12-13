@@ -512,27 +512,51 @@ fn setup_command(accepted: u8) -> Awaiting {
     }
 }
 
-#[kani::proof]
-#[kani::unwind(5)]
-fn setup_sequence() {
-    assert_eq!(super::start(), Step::Execute(setup_command(0)));
-    let accepted: u8 = kani::any();
-    kani::assume(accepted < 5);
-    let mut request = setup_command(accepted);
+// Fix the phase at each call so the verifier can discard unrelated reply handlers.
+fn setup_step<const ACCEPTED: u8>() -> (u8, Awaiting) {
+    let mut request = setup_command(ACCEPTED);
     request.job.busy = kani::any();
-    let data: &[u8] = match accepted {
+    let data: &[u8] = match ACCEPTED {
         3 => &[0; 48],
         4 => &[0; 8],
         _ => &[],
     };
-    let next = request.replied(ScsiStatus::Good, data);
-    assert_eq!(next, Step::Execute(setup_command(accepted + 1)));
-    kani::cover!(accepted == 0, "cancel before pre-read");
+    let Step::Execute(next) = request.replied(ScsiStatus::Good, data) else {
+        panic!("an accepted setup command must advance");
+    };
+    assert_eq!(next, setup_command(ACCEPTED + 1));
+    (request.job.busy, next)
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn setup_sequence() {
+    assert_eq!(super::start(), Step::Execute(setup_command(0)));
+    let (_, pre_read) = setup_step::<0>();
+    let (_, parameters) = setup_step::<1>();
+    let (_, status) = setup_step::<2>();
+    let (busy, start) = setup_step::<3>();
+    let (_, feed) = setup_step::<4>();
     kani::cover!(
-        accepted == 3 && request.job.busy == 100,
+        pre_read.job.phase == Phase::PreRead,
+        "cancel before pre-read"
+    );
+    kani::cover!(
+        parameters.job.phase == Phase::Parameters,
+        "pre-read before parameters"
+    );
+    kani::cover!(
+        status.job.phase == Phase::Status,
+        "parameters before status"
+    );
+    kani::cover!(
+        start.job.phase == Phase::Start && busy == 100,
         "ready after busy status"
     );
-    kani::cover!(accepted == 4, "start enters running stage");
+    kani::cover!(
+        feed.job.stage == Stage::Running,
+        "start enters running stage"
+    );
 }
 
 fn on_wire(awaiting: Awaiting) -> super::specification::requests::Operation {

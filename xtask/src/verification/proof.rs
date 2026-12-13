@@ -387,6 +387,8 @@ const PROOFS: &[Proof] = &[
         "job::proofs::setup_sequence",
         &[
             "cancel before pre-read",
+            "pre-read before parameters",
+            "parameters before status",
             "ready after busy status",
             "start enters running stage",
         ],
