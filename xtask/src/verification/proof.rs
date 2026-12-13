@@ -57,8 +57,8 @@ const PROOFS: &[Proof] = &[
             "unrepresentable end offset",
         ],
     ),
-    Proof::core(
-        "job::specification::requests::unique_top_chute_settings",
+    Proof::specification(
+        "rules::proofs::unique_top_chute_settings",
         &[
             "one top chute pre-read",
             "one automatic color window",
@@ -66,8 +66,8 @@ const PROOFS: &[Proof] = &[
             "front slot parameters",
         ],
     ),
-    Proof::core(
-        "job::specification::proofs::preflight_partition",
+    Proof::specification(
+        "rules::proofs::preflight_partition",
         &[
             "short status with apparent paper",
             "extra status byte",
@@ -76,8 +76,8 @@ const PROOFS: &[Proof] = &[
             "exit alone is empty",
         ],
     ),
-    Proof::core(
-        "job::specification::proofs::height_partition",
+    Proof::specification(
+        "rules::proofs::height_partition",
         &[
             "no lines",
             "one line beyond JPEG",
@@ -86,8 +86,8 @@ const PROOFS: &[Proof] = &[
             "no partial size prefix",
         ],
     ),
-    Proof::core(
-        "job::specification::proofs::read_partition",
+    Proof::specification(
+        "rules::proofs::read_partition",
         &[
             "one byte on check",
             "repeated front on fourth side",
@@ -100,8 +100,8 @@ const PROOFS: &[Proof] = &[
             "unknown wire status",
         ],
     ),
-    Proof::core(
-        "job::specification::proofs::sense_partition",
+    Proof::specification(
+        "rules::proofs::sense_partition",
         &[
             "foreign format with empty bytes",
             "current exhaustion",
@@ -110,8 +110,8 @@ const PROOFS: &[Proof] = &[
             "error overrides end flag",
         ],
     ),
-    Proof::core(
-        "job::specification::proofs::recovery_partition",
+    Proof::specification(
+        "rules::proofs::recovery_partition",
         &[
             "empty first front",
             "empty back is incomplete",
@@ -123,8 +123,8 @@ const PROOFS: &[Proof] = &[
             "refusal stays a failure",
         ],
     ),
-    Proof::core(
-        "job::specification::proofs::end_partition",
+    Proof::specification(
+        "rules::proofs::end_partition",
         &[
             "refused end after exhaustion",
             "busy after failure",
@@ -686,8 +686,14 @@ pub(super) fn verify_all(image: &Image) -> io::Result<()> {
         "vens-escl",
         "vens-cli",
         "vens-daemon",
+        "scan-specification",
     ] {
-        let mut command = image.run_in(&format!("/work/crates/{package}"));
+        let directory = if package == "scan-specification" {
+            String::from("/work/verification/scan")
+        } else {
+            format!("/work/crates/{package}")
+        };
+        let mut command = image.run_in(&directory);
         command.args(["cargo", "kani", "list"]);
         image.checked_log(&format!("proof inventory {package}"), &mut command, |log| {
             inventory_matches(package, log)
@@ -697,6 +703,14 @@ pub(super) fn verify_all(image: &Image) -> io::Result<()> {
 }
 
 impl Proof {
+    const fn specification(harness: &'static str, covers: &'static [&'static str]) -> Self {
+        Self {
+            package: "scan-specification",
+            harness,
+            covers,
+        }
+    }
+
     const fn core(harness: &'static str, covers: &'static [&'static str]) -> Self {
         Self {
             package: "vens-core",

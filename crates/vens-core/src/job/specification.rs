@@ -3,8 +3,6 @@
 
 #[cfg(test)]
 mod examples;
-#[cfg(kani)]
-mod proofs;
 #[cfg(test)]
 mod recordings;
 pub(super) mod requests;

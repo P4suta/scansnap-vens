@@ -1,4 +1,4 @@
-use super::{
+use super::specification::{
     End, Finding, Origin, Position, Read, Recovery, Reply, Sense, diagnose, end, read, recover,
     unique,
 };
@@ -6,7 +6,7 @@ use super::{
 #[kani::proof]
 #[kani::unwind(7)]
 fn preflight_partition() {
-    use super::{Feed, preflight};
+    use super::specification::{Feed, preflight};
 
     let length: usize = kani::any();
     let feed: u8 = kani::any();
@@ -44,7 +44,7 @@ fn preflight_partition() {
 #[kani::proof]
 #[kani::unwind(5)]
 fn height_partition() {
-    use super::{Height, dimensions};
+    use super::specification::{Height, dimensions};
 
     let bytes: [u8; 34] = kani::any();
     let length: usize = kani::any();
@@ -71,6 +71,37 @@ fn height_partition() {
         );
     }
     kani::cover!(length == 33, "no partial size prefix");
+}
+
+#[kani::proof]
+#[kani::unwind(81)]
+fn unique_top_chute_settings() {
+    use super::specification::requests::{parameters, pre_read};
+
+    // Existence alone wouldn't rule out a second, untested profile.
+    let first: [u8; 32] = kani::any();
+    let second: [u8; 32] = kani::any();
+    if pre_read(&first) && pre_read(&second) {
+        assert!(first == second);
+        kani::cover!(first[10..12] == [0x43, 0x50], "one top chute pre-read");
+    }
+    let left: [u8; 80] = kani::any();
+    let right: [u8; 80] = kani::any();
+    if parameters(&left) && parameters(&right) {
+        assert!(left == right);
+        kani::cover!(
+            left[6] == 0xc1 && left[48..50] == [0xa5, 0x43],
+            "one automatic color window"
+        );
+    }
+    if first[10..12] == [0x44, 0x10] {
+        assert!(!pre_read(&first));
+        kani::cover!(true, "different pre-read length");
+    }
+    if left[1] == 6 {
+        assert!(!parameters(&left));
+        kani::cover!(true, "front slot parameters");
+    }
 }
 
 #[kani::proof]

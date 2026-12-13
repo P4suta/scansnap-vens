@@ -115,6 +115,16 @@ fn an_unregistered_harness_stops_the_full_proof_run() {
 fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
     for (selector, package, harness) in [
         (
+            "read_partition",
+            "scan-specification",
+            "rules::proofs::read_partition",
+        ),
+        (
+            "unique_top_chute_settings",
+            "scan-specification",
+            "rules::proofs::unique_top_chute_settings",
+        ),
+        (
             "recovery_sheet",
             "vens-cli",
             "report::proofs::recovery_sheet",
