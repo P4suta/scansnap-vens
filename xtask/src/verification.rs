@@ -3,6 +3,7 @@ mod proof;
 use std::{
     fs::{self, File},
     io::{self, Write},
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -10,6 +11,7 @@ const ROOT: &str = "target/scan-verification";
 
 struct Image {
     id: String,
+    cache: PathBuf,
     _lock: File,
 }
 
@@ -51,13 +53,17 @@ impl Image {
             ".",
         ]))?;
         let id = digest.trim();
-        if !id.strip_prefix("sha256:").is_some_and(|hash| {
-            hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        }) {
+        let Some(hash) = id
+            .strip_prefix("sha256:")
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        else {
             return Err(io::Error::other("missing verification image digest"));
-        }
+        };
+        let cache = Path::new(ROOT).join(hash);
+        fs::create_dir_all(&cache)?;
         Ok(Self {
             id: id.to_owned(),
+            cache,
             _lock: lock,
         })
     }
@@ -78,6 +84,29 @@ impl Image {
             ])
             .arg(&self.id);
         command
+    }
+
+    fn checked_log(
+        &self,
+        label: &str,
+        command: &mut Command,
+        complete: impl Fn(&str) -> bool,
+    ) -> io::Result<()> {
+        let path = self
+            .cache
+            .join(label.replace("::", "-"))
+            .with_extension("log");
+        if fs::read_to_string(&path).is_ok_and(|log| complete(&log)) {
+            return writeln!(io::stderr().lock(), "Reused {label}");
+        }
+        let log = output(command)?;
+        if !complete(&log) {
+            return Err(io::Error::other(format!("incomplete {label}")));
+        }
+        let temporary = path.with_extension("partial");
+        fs::write(&temporary, log)?;
+        fs::rename(temporary, path)?;
+        writeln!(io::stderr().lock(), "Verified {label}")
     }
 }
 

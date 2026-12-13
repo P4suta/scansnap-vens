@@ -30,7 +30,7 @@ impl Fixture {
             r#"#!/bin/sh
 set -eu
 case "$1" in
-  buildx) printf 'sha256:%064d\n' 1 ;;
+  buildx) printf 'sha256:%064d\n' "$DIGEST" ;;
   run) printf '%s\n' "$REPORT" ;;
   *) exit 1 ;;
 esac
@@ -41,10 +41,15 @@ esac
     }
 
     fn proof(&self, report: &str) -> io::Result<Output> {
+        self.proof_for(report, "1")
+    }
+
+    fn proof_for(&self, report: &str, digest: &str) -> io::Result<Output> {
         Command::new(env!("CARGO_BIN_EXE_xtask"))
             .current_dir(self.0.path())
             .env("PATH", self.0.path())
             .env("REPORT", report)
+            .env("DIGEST", digest)
             .args(["prove", "page_cycle"])
             .output()
     }
@@ -66,4 +71,16 @@ fn a_successful_exit_cannot_hide_an_unreachable_cover() {
             "incomplete proof scan::proofs::page_cycle\n".to_owned()
         ))
     );
+}
+
+#[test]
+fn only_matching_completed_proofs_survive_a_restart() {
+    let result = Fixture::new().and_then(|fixture| {
+        let first = fixture.proof(REPORT)?;
+        let repeated = fixture.proof("")?;
+        let changed = fixture.proof_for("", "2")?;
+        let retried = fixture.proof_for(REPORT, "2")?;
+        Ok([first, repeated, changed, retried].map(|out| out.status.success()))
+    });
+    assert_eq!(result.ok(), Some([true, true, false, true]));
 }

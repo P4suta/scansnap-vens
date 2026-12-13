@@ -1,6 +1,6 @@
-use std::io::{self, Write};
+use std::io;
 
-use super::{Image, output};
+use super::Image;
 
 pub(super) struct Proof {
     package: &'static str,
@@ -123,13 +123,8 @@ impl Proof {
                 "--symex-cache-dereferences",
             ]);
         }
-        let log = output(&mut command)?;
-        if !self.complete(&log) {
-            return Err(io::Error::other(format!(
-                "incomplete proof {}",
-                self.harness
-            )));
-        }
-        writeln!(io::stderr().lock(), "Verified {}", self.harness)
+        image.checked_log(&format!("proof {}", self.harness), &mut command, |log| {
+            self.complete(log)
+        })
     }
 }
