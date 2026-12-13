@@ -13,9 +13,9 @@ The driver and a proof can both accept a failed end command.
 
 ## Decision
 
-Express each decision as independent predicates over wire observations and job progress.
-Keep the rules in verification code without driver types or constants.
-Use [Kani](https://model-checking.github.io/kani/reference/attributes.html) to prove that exactly one rule applies, prove the resulting safety properties, and compare the driver with the rules.
+Define predicates over wire data and job progress.
+Compile the rules, examples, and recordings in a test package with no dependencies.
+Use [Kani](https://model-checking.github.io/kani/reference/attributes.html) to prove that exactly one rule applies and the driver follows it.
 Separate [observed protocol facts](trace-each-protocol-fact-to-a-verified-source.md) from host policy.
 
 ## Alternatives
@@ -27,9 +27,10 @@ Generating the driver from the rules would remove the independent comparison.
 
 Reviewers must reconcile two representations with the cited sources.
 A proof can't establish what unobserved firmware sends.
-Revisit the interpretation when a capture contradicts a rule or the vendor publishes the protocol.
+Revisit the rules when recordings contradict them or the vendor publishes the protocol.
 
 ## Confirmation
 
 Reject missing and overlapping rules, incorrect interpretations of recorded replies, and divergent driver transitions.
+Run `mise x -- cargo test --locked -p scan-specification` to check the rules in isolation.
 Run the [local release checks](verify-scan-integrity-locally-before-release.md) before distribution.

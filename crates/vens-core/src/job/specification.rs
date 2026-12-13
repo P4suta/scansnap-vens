@@ -5,6 +5,8 @@
 mod examples;
 #[cfg(kani)]
 mod proofs;
+#[cfg(test)]
+mod recordings;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Violation {

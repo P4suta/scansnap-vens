@@ -8,6 +8,7 @@ members = [
   "crates/windows-dns-sd",
   "fixtures/emulator",
   "verification/lint-fixtures",
+  "verification/scan",
   "xtask",
 ]
 exclude = ["verification/static-types", "verification/type-fixtures"]

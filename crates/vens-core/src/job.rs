@@ -2,7 +2,7 @@
 mod proofs;
 #[cfg(kani)]
 mod refinement;
-#[cfg(any(test, kani))]
+#[cfg(kani)]
 mod specification;
 
 use core::num::NonZeroU16;
