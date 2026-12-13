@@ -6,6 +6,7 @@ use std::{
 use vens_core::{Ipv4Address, Port, control::LocalTime, discovery::SearchReply};
 use vens_net::{
     network::{Connection, Network},
+    scan::Clock,
     search::Datagram,
     trace::{Channel, Direction, Event},
 };
@@ -61,18 +62,28 @@ impl Datagram for ObservedDatagram {
 /// The host facilities carry the documentation values that redaction writes into a fixture.
 /// A connection reaches a replay only at the endpoint that the recorded search reply names for it.
 #[derive(Debug)]
-pub struct FixtureNetwork {
+pub struct FixtureNetwork<F = fn() -> Pauses> {
     events: Vec<Event>,
     command: SocketAddrV4,
     control: SocketAddrV4,
     time: LocalTime,
     contacts: Option<mpsc::Sender<Contact>>,
+    make_clock: F,
 }
 
 impl FixtureNetwork {
     /// Builds the network from a fixture, or returns `None` when the fixture holds no search reply.
     #[must_use]
     pub fn new(events: Vec<Event>) -> Option<Self> {
+        Self::with_clock(events, Pauses::default)
+    }
+
+    /// Builds the network with a clock for each connection to the recorded scanner.
+    #[must_use]
+    pub fn with_clock<C: Clock, F: FnMut() -> C>(
+        events: Vec<Event>,
+        make_clock: F,
+    ) -> Option<FixtureNetwork<F>> {
         let reply = events
             .iter()
             .find(|event| {
@@ -80,12 +91,13 @@ impl FixtureNetwork {
             })
             .and_then(|event| SearchReply::decode(&event.bytes).ok())?;
         let address = Ipv4Addr::from(reply.address().octets());
-        Some(Self {
+        Some(FixtureNetwork {
             command: SocketAddrV4::new(address, reply.command_port().number()),
             control: SocketAddrV4::new(address, reply.control_port().number()),
             time: LocalTime::new(2026, 1, 1, 0, 0, 0)?,
             events,
             contacts: None,
+            make_clock,
         })
     }
 
@@ -104,13 +116,13 @@ impl FixtureNetwork {
     }
 }
 
-impl Network for FixtureNetwork {
+impl<C: Clock, F: FnMut() -> C> Network for FixtureNetwork<F> {
     type Error = ReplayError;
     type Discovery = ObservedDatagram;
     type Keepalive = ObservedDatagram;
     type Stream = Replay;
     type Trigger = ();
-    type Clock = Pauses;
+    type Clock = C;
 
     fn local_address(&mut self, _: Ipv4Addr) -> Result<Ipv4Address, ReplayError> {
         Ok(Ipv4Address::new(HOST_ADDRESS))
@@ -159,7 +171,7 @@ impl Network for FixtureNetwork {
         Ok(self.time)
     }
 
-    fn clock(&mut self) -> Pauses {
-        Pauses::default()
+    fn clock(&mut self) -> C {
+        (self.make_clock)()
     }
 }
