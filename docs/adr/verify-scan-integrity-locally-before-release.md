@@ -1,6 +1,6 @@
 ---
 date: 2026-12-13
-status: proposed
+status: accepted
 ---
 
 # Verify scan integrity locally before release
