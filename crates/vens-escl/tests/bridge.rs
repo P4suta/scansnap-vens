@@ -684,6 +684,32 @@ fn a_drained_failure_waits_for_the_clients_next_page_request() {
 }
 
 #[test]
+fn a_written_fault_for_a_waiting_client_expires_after_ten_seconds() {
+    let states = started::<4>(duplex()).map(|(bridge, id)| {
+        let (ended, log) = feed(
+            bridge,
+            [
+                (2, request(Request::NextDocument(id), "waiting")),
+                (3, Input::Finished(Ending::Failed(Fault::Jam))),
+            ],
+        );
+        assert_eq!(
+            log.last(),
+            Some(&reply(
+                "waiting",
+                Response::Conflict(Conflict::Failed(Fault::Jam))
+            ))
+        );
+        [10_002, 10_003].map(|time| {
+            status_of(&ended, time)
+                .and_then(|status| status.job)
+                .map(|job| job.state)
+        })
+    });
+    assert_eq!(states, Some([Some(JobState::Aborted), None]));
+}
+
+#[test]
 fn an_unwritten_fault_still_answers_a_retry_after_the_hint_interval() {
     check(started::<4>(duplex()).map(|(bridge, id)| {
         let (waiting, _) = bridge.handle(
