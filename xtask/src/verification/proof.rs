@@ -486,6 +486,7 @@ const PROOFS: &[Proof] = &[
             "damaged image stays unchanged",
             "minimal frame and end marker",
             "empty segment before short frame",
+            "missing scan data",
         ],
     ),
     Proof::cli(

@@ -75,12 +75,32 @@ fn frame_fields() {
 }
 
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(3)]
 fn jpeg_height() {
-    let mut page: [u8; 25] = kani::any();
+    let mut page: [u8; 40] = kani::any();
     page[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
     kani::assume((0xc0..=0xc2).contains(&page[3]));
-    page[21..].copy_from_slice(&[0xff, 0xd9, 0, 0]);
+    page[6] = 8;
+    page[12..21].copy_from_slice(&[1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
+    let size = match page[11] {
+        1 => {
+            page[15..30]
+                .copy_from_slice(&[0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0]);
+            30
+        }
+        2 => {
+            page[18..35].copy_from_slice(&[
+                0xff, 0xda, 0, 10, 2, 1, 0, 2, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0,
+            ]);
+            35
+        }
+        _ => {
+            page[21..].copy_from_slice(&[
+                0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0, 0, 0xff, 0xd9, 0, 0,
+            ]);
+            40
+        }
+    };
     let original = page;
     let height: u16 = kani::any();
     let declared = u16::from_be_bytes([page[4], page[5]]);
@@ -89,7 +109,7 @@ fn jpeg_height() {
     let count = u16::from(page[11]);
     let fits = (1..=3).contains(&count) && declared == 8 + 3 * count;
     let valid = fits && width != 0 && height != 0 && height <= padded;
-    let result = finish_page(&mut page, height);
+    let result = finish_page(&mut page[..size], height);
     assert_eq!(result.is_ok(), valid);
     if valid {
         assert_eq!(frame_size(&page), Ok(FrameSize { width, height }));
@@ -108,7 +128,7 @@ fn jpeg_height() {
     );
     kani::cover!(count == 3 && declared == 11, "short component table");
     kani::cover!(fits && width == 0 && height > 0, "zero width");
-    kani::cover!(valid && index == 24, "padding preserved");
+    kani::cover!(valid && index == size - 1, "padding preserved");
     kani::cover!(valid && height == padded, "no filler lines");
     kani::cover!(
         fits && width > 0 && padded == 10576 && height == 10577,
@@ -117,21 +137,21 @@ fn jpeg_height() {
 }
 
 #[kani::proof]
-#[kani::unwind(7)]
+#[kani::unwind(4)]
 fn jpeg_truncation() {
     // A comment may contain an end marker that doesn't belong to the page.
     let mut page = [
         0xff, 0xd8, 0xff, 0xfe, 0, 4, 0xff, 0xd9, 0xff, 0xc0, 0, 11, 8, 4, 0, 0, 1, 1, 1, 0x11, 0,
-        0xff, 0xd9,
+        0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0, 0xff, 0xd9,
     ];
     let size: usize = kani::any();
     kani::assume(size <= page.len());
     let high: u8 = kani::any();
     let low: u8 = kani::any();
-    page[21] = high;
-    page[22] = low;
+    page[32] = high;
+    page[33] = low;
     let original = page;
-    let valid = size == 23 && (high, low) == (0xff, 0xd9);
+    let valid = size == 34 && (high, low) == (0xff, 0xd9);
     assert_eq!(finish_page(&mut page[..size], 1000).is_ok(), valid);
     let probe: usize = kani::any();
     kani::assume(probe < page.len());
@@ -142,56 +162,57 @@ fn jpeg_truncation() {
         assert_eq!(page[probe], original[probe]);
     }
     kani::cover!(size == 8, "comment end marker");
-    kani::cover!(size == 22 && high == 0xff, "split end marker");
+    kani::cover!(size == 33 && high == 0xff, "split end marker");
     kani::cover!(
-        size == 23 && high != 0xff && low == 0xd9,
+        size == 34 && high != 0xff && low == 0xd9,
         "wrong marker prefix"
     );
     kani::cover!(valid, "complete page after comment");
 }
 
-// An arbitrary short input can contain a minimal frame and a preceding empty segment.
+// The shortest page needs `SOI`, a 13-byte frame, a 10-byte scan header, data, and `EOI`.
 #[kani::proof]
-#[kani::unwind(9)]
+#[kani::unwind(3)]
 fn short_jpeg_inputs() {
-    let mut bytes: [u8; 21] = kani::any();
+    let mut bytes: [u8; 27] = kani::any();
     let size: usize = kani::any();
     let probe: usize = kani::any();
     kani::assume(size <= bytes.len() && probe < bytes.len());
     let before = bytes;
     let height: u16 = kani::any();
-    let result = finish_page(&mut bytes[..size], height);
-    if result.is_err() {
-        assert_eq!(bytes[probe], before[probe]);
-        kani::cover!(size == 0, "empty image stays unchanged");
-        kani::cover!(
-            size == 21 && before[0..2] == [255, 216],
-            "damaged image stays unchanged"
-        );
-        return;
-    }
-
-    assert!(height != 0);
-    assert!(size >= 17);
-    assert_eq!(&before[..2], &[0xff, 0xd8]);
-    let marker = if (0xc0..=0xc2).contains(&before[3]) {
-        2
-    } else {
-        6
-    };
-    if marker == 6 {
-        assert_eq!(size, 21);
-        assert_eq!([before[2], before[4], before[5]], [0xff, 0, 2]);
-    }
-    assert_eq!(before[marker], 0xff);
-    assert!((0xc0..=0xc2).contains(&before[marker + 1]));
-    let position = marker + 5;
-    assert!(height <= u16::from_be_bytes([before[position], before[position + 1]]));
-    assert_eq!([bytes[position], bytes[position + 1]], height.to_be_bytes());
-    assert_ne!([bytes[position + 2], bytes[position + 3]], [0, 0]);
-    if probe != position && probe != position + 1 {
-        assert_eq!(bytes[probe], before[probe]);
-    }
-    kani::cover!(size == 17, "minimal frame and end marker");
-    kani::cover!(marker == 6, "empty segment before short frame");
+    assert!(finish_page(&mut bytes[..size], height).is_err());
+    assert_eq!(bytes[probe], before[probe]);
+    kani::cover!(size == 0, "empty image stays unchanged");
+    kani::cover!(
+        size == 27 && matches!(before, [255, 216, ..]),
+        "damaged image stays unchanged"
+    );
+    kani::cover!(
+        size == 17
+            && matches!(before, [0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, ..])
+            && before[11] == 1
+            && before[15] == 0xff
+            && before[16] == 0xd9,
+        "minimal frame and end marker"
+    );
+    kani::cover!(
+        size == 21
+            && matches!(
+                before,
+                [0xff, 0xd8, 0xff, 0xfe, 0, 2, 0xff, 0xc0, 0, 11, ..]
+            ),
+        "empty segment before short frame"
+    );
+    kani::cover!(
+        size == 27
+            && matches!(
+                before,
+                [
+                    0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8,
+                    1, 1, 0, 0, 63, 0, 0xff, 0xd9
+                ]
+            )
+            && height == 1,
+        "missing scan data"
+    );
 }

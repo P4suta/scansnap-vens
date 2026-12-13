@@ -7,7 +7,7 @@ const HEIGHT_OFFSET: usize = 18;
 const WIDTH_END: usize = 22;
 const COMPONENTS: usize = 22;
 
-fn image(frame_marker: u8) -> [u8; 34] {
+fn image(frame_marker: u8) -> [u8; 40] {
     [
         0xFF,
         0xD8, // start of image
@@ -38,7 +38,13 @@ fn image(frame_marker: u8) -> [u8; 34] {
         0xFF,
         0xDA,
         0x00,
-        0x02, // start of scan
+        0x08, // start of scan
+        0x01,
+        0x01,
+        0x00,
+        0x00,
+        0x3F,
+        0x00,
         0x12,
         0x34,
         0xFF,
@@ -46,7 +52,7 @@ fn image(frame_marker: u8) -> [u8; 34] {
     ]
 }
 
-fn replaced(mut bytes: [u8; 34], offset: usize, values: &[u8]) -> [u8; 34] {
+fn replaced(mut bytes: [u8; 40], offset: usize, values: &[u8]) -> [u8; 40] {
     bytes
         .iter_mut()
         .skip(offset)
@@ -218,6 +224,7 @@ fn a_scanned_page_needs_space_for_every_component_in_its_frame() {
     );
     assert_eq!(short, original);
     let mut color = replaced(original, 15, &[0, 17]).to_vec();
+    color.splice(28..33, [0, 12, 3, 1, 0, 2, 0, 3, 0]);
     color.splice(26..26, [2, 0x11, 0, 3, 0x11, 0]);
     assert_eq!(vens_core::jpeg::finish_page(&mut color, 9856), Ok(()));
     assert_eq!(components(&color), Ok(3));
@@ -234,6 +241,53 @@ fn published_images_need_nonzero_dimensions() {
         );
         assert_eq!(bytes, original);
     }
+}
+
+#[test]
+fn a_frame_and_end_marker_alone_cannot_publish_an_empty_scan() {
+    // Section B.2.1 of `ITU-T T.81` requires a scan header and coded data in every frame.
+    for suffix in [
+        &[0xff, 0xd9][..],
+        &[0xff, 0xda, 0, 2, 0x12, 0xff, 0xd9],
+        &[0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0xff, 0xd9],
+        &[0xff, 0xfe, 0, 6, 0xff, 0xda, 0xff, 0xd9, 0xff, 0xd9],
+    ] {
+        let mut original = image(0xc0).into_iter().take(26).collect::<Vec<_>>();
+        original.extend_from_slice(suffix);
+        let mut bytes = original.clone();
+        assert!(
+            vens_core::jpeg::finish_page(&mut bytes, 9856).is_err(),
+            "{suffix:?}"
+        );
+        assert_eq!(bytes, original);
+    }
+}
+
+#[test]
+fn the_end_of_one_scan_cannot_hide_another_image() {
+    let gray = image(0xc0);
+    for rest in [gray.as_slice(), &[1, 0xff, 0xd9], &[0, 1]] {
+        let mut original = gray.to_vec();
+        original.extend_from_slice(rest);
+        let mut bytes = original.clone();
+        assert!(vens_core::jpeg::finish_page(&mut bytes, 9856).is_err());
+        assert_eq!(bytes, original);
+    }
+}
+
+#[test]
+fn a_scan_can_follow_metadata_and_contain_escaped_marker_bytes() {
+    let mut page = image(0xc0).to_vec();
+    page.splice(36..38, [0xff, 0, 0xd9, 0xff, 0xd0, 0x12]);
+    page.splice(
+        26..26,
+        [0xff, 0xfe, 0, 4, 0xff, 0xd9, 0xff, 0xdd, 0, 4, 0, 1],
+    );
+    page.extend_from_slice(&[0, 0]);
+    let mut expected = page.clone();
+    expected.splice(18..20, 9856_u16.to_be_bytes());
+    assert_eq!(vens_core::jpeg::finish_page(&mut page, 9856), Ok(()));
+    assert_eq!(page, expected);
 }
 
 #[test]
@@ -257,7 +311,7 @@ fn correcting_the_page_can_remove_filler_but_cannot_add_lines() {
 #[test]
 fn both_end_marker_bytes_must_match_before_the_height_changes() {
     for marker in [[0xFF, 0xD8], [0xFE, 0xD9]] {
-        let original = replaced(image(0xC0), 32, &marker);
+        let original = replaced(image(0xC0), 38, &marker);
         let mut bytes = original;
         assert_eq!(
             vens_core::jpeg::finish_page(&mut bytes, 9856),

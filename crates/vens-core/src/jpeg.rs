@@ -15,6 +15,9 @@ const LENGTH_FIELD: usize = 2;
 const FRAME_FIELDS_LENGTH: usize = 8;
 const COMPONENT_LENGTH: usize = 3;
 const MIN_FRAME_LENGTH: usize = FRAME_FIELDS_LENGTH + COMPONENT_LENGTH;
+// Annex B requires both headers, four markers, and at least one coded byte.
+const MIN_SCAN_LENGTH: usize = 8;
+const MIN_PAGE_LENGTH: usize = 4 * MARKER_LENGTH + MIN_FRAME_LENGTH + MIN_SCAN_LENGTH + 1;
 const HEIGHT_IN_FRAME: usize = 5;
 const COMPONENTS_AFTER_HEIGHT: usize = 4;
 
@@ -59,9 +62,12 @@ impl FrameHeader {
     }
 }
 
-fn frame_header(image: &[u8]) -> Result<FrameHeader, JpegError> {
+fn frame_header(image: &[u8], minimum_length: usize) -> Result<FrameHeader, JpegError> {
     if field(image, 0) != Some(START_OF_IMAGE) {
         return Err(JpegError::NotJpeg);
+    }
+    if image.len() < minimum_length {
+        return Err(JpegError::Truncated);
     }
     let mut offset = START_OF_IMAGE.len();
     loop {
@@ -107,7 +113,7 @@ fn frame_header(image: &[u8]) -> Result<FrameHeader, JpegError> {
 ///
 /// Refuses bytes that don't start an image, end before the width, break the marker segment structure, or reach the scan without a frame header.
 pub fn frame_size(image: &[u8]) -> Result<FrameSize, JpegError> {
-    frame_header(image)?.size(image)
+    frame_header(image, 0)?.size(image)
 }
 
 /// Reads the component count from the frame header.
@@ -117,7 +123,7 @@ pub fn frame_size(image: &[u8]) -> Result<FrameSize, JpegError> {
 ///
 /// Refuses bytes that don't start an image, end before the count, break the marker segment structure, or reach the scan without a frame header.
 pub fn components(image: &[u8]) -> Result<u8, JpegError> {
-    frame_header(image)?.components(image)
+    frame_header(image, 0)?.components(image)
 }
 
 /// Writes `height` into the image frame header.
@@ -126,11 +132,11 @@ pub fn components(image: &[u8]) -> Result<u8, JpegError> {
 ///
 /// Refuses bytes that don't start an image, end before the height, break the marker segment structure, or reach the scan without a frame header.
 pub fn set_height(image: &mut [u8], height: u16) -> Result<(), JpegError> {
-    let header = frame_header(image)?;
+    let header = frame_header(image, 0)?;
     write_height(image, header.height, height)
 }
 
-/// Checks the frame and end marker before correcting a scanned page for delivery.
+/// Checks the frame, scan boundaries, and end marker before correcting a scanned page.
 /// Leaves any zero padding after the marker intact.
 ///
 /// # Errors
@@ -138,7 +144,7 @@ pub fn set_height(image: &mut [u8], height: u16) -> Result<(), JpegError> {
 /// Refuses malformed headers, zero dimensions, and missing end markers without changing the page.
 /// The correction in section 8.4 can remove filler lines but can't add lines to the frame.
 pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
-    let header = frame_header(image)?;
+    let header = frame_header(image, MIN_PAGE_LENGTH)?;
     let count = usize::from(header.components(image)?);
     let size = header.size(image)?;
     if size.width == 0
@@ -161,11 +167,64 @@ pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
         .and_then(|frame| frame.get(MARKER_LENGTH..))
         .and_then(|body| body.get(header.length..))
         .ok_or(JpegError::Truncated)?;
-    let mut ending = tail.iter().rev().copied().skip_while(|byte| *byte == 0);
-    if ending.next() != Some(END_OF_IMAGE) || ending.next() != Some(MARKER_PREFIX) {
-        return Err(JpegError::Truncated);
-    }
+    scans(tail, count).ok_or(JpegError::Truncated)?;
     write_height(image, header.height, height)
+}
+
+// Annex B of `ITU-T T.81` places at least one scan between the frame and the end marker.
+// A table or comment can contain marker bytes, so skip it by its declared length.
+fn scans(mut input: &[u8], mut remaining: usize) -> Option<()> {
+    loop {
+        let [MARKER_PREFIX, marker, rest @ ..] = input else {
+            return None;
+        };
+        match *marker {
+            END_OF_IMAGE => {
+                return (remaining == 0 && rest.iter().all(|&byte| byte == 0)).then_some(());
+            }
+            MARKER_PREFIX => {
+                input = input.get(1..)?;
+                continue;
+            }
+            START_OF_SCAN | 0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => {}
+            _ => return None,
+        }
+        let length = usize::from(u16::from_be_bytes(*rest.first_chunk()?));
+        let (segment, next) = rest.split_at_checked(length)?;
+        let body = segment.get(LENGTH_FIELD..)?;
+        input = next;
+        if *marker == START_OF_SCAN {
+            let components = usize::from(*body.first()?);
+            if !(1..=4).contains(&components)
+                || length != components.checked_mul(2)?.checked_add(6)?
+            {
+                return None;
+            }
+            remaining = remaining.checked_sub(components)?;
+            input = after_scan(input)?;
+        }
+    }
+}
+
+// FF 00 represents a data byte, and restart markers separate nonempty coded segments.
+fn after_scan(mut bytes: &[u8]) -> Option<&[u8]> {
+    let mut stuffed = false;
+    loop {
+        let offset = bytes.iter().position(|&byte| byte == MARKER_PREFIX)?;
+        let marker = bytes.get(offset..)?;
+        match marker {
+            [_, 0, rest @ ..] => {
+                stuffed = true;
+                bytes = rest;
+            }
+            [_, 0xd0..=0xd7, rest @ ..] if stuffed || offset != 0 => {
+                stuffed = false;
+                bytes = rest;
+            }
+            _ if stuffed || offset != 0 => return Some(marker),
+            _ => return None,
+        }
+    }
 }
 
 fn write_height(image: &mut [u8], offset: usize, height: u16) -> Result<(), JpegError> {
