@@ -1,5 +1,6 @@
-//! The conditions follow section 8.7 of the ix1300-wifi protocol document.
-//! The byte positions are those of fixed-format sense data in the SCSI Primary Commands standard.
+//! The conditions follow section 8.7 of the `ix1300-wifi` protocol document.
+//! Section 5.3.5 of the `AirScap` iX500 notes supplies the cover and double feed hints.
+//! Neither hint has hardware confirmation on the iX1300.
 
 use vens_core::sense::{Condition, SenseError, decode};
 
@@ -73,7 +74,7 @@ fn end_of_medium_with_an_error_key_reports_the_error() {
 
 #[test]
 fn only_current_fixed_format_sense_can_end_the_stack() {
-    // SPC-3 sections 4.5.1 and 4.5.3 distinguish the response format from the information validity bit.
+    // `SPC-3` sections 4.5.1 and 4.5.3 distinguish the response format from the information validity bit.
     for response in 0..=u8::MAX {
         let mut reply = sense(3, 0x80, 3);
         reply[0] = response;
@@ -90,7 +91,7 @@ fn only_current_fixed_format_sense_can_end_the_stack() {
 
 #[test]
 fn a_no_paper_qualifier_must_belong_to_the_declared_sense_data() {
-    // SPC-3 sections 4.3.4.6 and 4.5.3 define the allocation limit and additional sense length.
+    // `SPC-3` sections 4.3.4.6 and 4.5.3 define the allocation limit and `ADDITIONAL SENSE LENGTH`.
     for additional in 0..=u8::MAX {
         let mut reply = sense(3, 0x80, 3);
         reply[7] = additional;

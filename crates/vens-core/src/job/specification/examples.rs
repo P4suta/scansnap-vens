@@ -1,0 +1,178 @@
+use super::{
+    End, Finding, Origin, Position, Read, Recovery, Reply, Sense, Violation, diagnose, end, read,
+    recover, unique,
+};
+
+const FRONT: Position = Position {
+    sheets: 0,
+    back: false,
+    sequence: 0,
+};
+const LAST: Reply = Reply {
+    status: 2,
+    length: 49,
+    page: 0,
+    sequence: 0,
+};
+const END_OF_SIDE: Sense = Sense {
+    length: 18,
+    response: 0xf0,
+    additional: 10,
+    flags: 0x60,
+    code: 0,
+    qualifier: 0,
+};
+
+#[test]
+fn missing_and_conflicting_rules_fail_even_when_the_first_match_is_correct() {
+    let mut rules = read(FRONT, LAST, 0);
+    assert_eq!(unique(rules), Ok(Read::Ask));
+    for (guard, action) in &mut rules {
+        if *action == Read::Ask {
+            *guard = false;
+        }
+    }
+    assert_eq!(unique(rules), Err(Violation::Missing));
+    let mut rules = read(FRONT, LAST, 0);
+    for (guard, action) in &mut rules {
+        if *action == Read::Advance {
+            *guard = true;
+        }
+    }
+    assert_eq!(unique(rules), Err(Violation::Overlap));
+    assert_eq!(
+        unique([(true, Read::Ask), (true, Read::Ask)]),
+        Err(Violation::Overlap)
+    );
+}
+
+#[test]
+fn the_fourth_side_cannot_be_identified_by_the_sheet_number_or_by_the_front() {
+    let back = Position {
+        sheets: 1,
+        back: true,
+        sequence: 0,
+    };
+    for page in 0..=u8::MAX {
+        let expected = if page == 3 {
+            Read::Ask
+        } else {
+            Read::WrongPage
+        };
+        assert_eq!(unique(read(back, Reply { page, ..LAST }, 0)), Ok(expected));
+    }
+}
+
+#[test]
+fn all_status_classes_have_one_rule_including_both_retry_limits() {
+    for status in [0, 2, 8, 3, u32::MAX] {
+        for attempts in [0, 99, 100, u8::MAX] {
+            for failed in [false, true] {
+                let result = unique(end(status, attempts, failed));
+                assert!(result.is_ok());
+                assert_eq!(result == Ok(End::Complete), !failed && status == 0);
+                assert_eq!(result == Ok(End::Ask), status == 2);
+            }
+            for length in [0, 1, 2, 3, usize::MAX] {
+                for page in [0, 1] {
+                    for sequence in [0, 1, 255] {
+                        let reply = Reply {
+                            status,
+                            length,
+                            page,
+                            sequence,
+                        };
+                        for requested in [0, 255] {
+                            let at = Position {
+                                sequence: requested,
+                                ..FRONT
+                            };
+                            let result = unique(read(at, reply, attempts));
+                            assert!(result.is_ok());
+                            assert_eq!(result == Ok(Read::Wait), status == 8 && attempts < 100);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_three_recorded_diagnoses_have_different_consequences() {
+    // The three-sheet trace has a temporary response at line 78, an end at 84, and an empty feeder at 159.
+    let waiting = Sense {
+        flags: 0x23,
+        code: 0x80,
+        qualifier: 0x13,
+        ..END_OF_SIDE
+    };
+    let empty = Sense {
+        flags: 3,
+        code: 0x80,
+        qualifier: 3,
+        ..END_OF_SIDE
+    };
+    assert_eq!(unique(diagnose(waiting)), Ok(Finding::Pending));
+    assert_eq!(unique(diagnose(END_OF_SIDE)), Ok(Finding::Boundary));
+    assert_eq!(unique(diagnose(empty)), Ok(Finding::Empty));
+    let first = Origin::Image {
+        back: false,
+        sequence: 0,
+        stored: false,
+    };
+    let last = Origin::Image {
+        back: false,
+        sequence: 0,
+        stored: true,
+    };
+    assert_eq!(
+        unique(recover(first, Finding::Pending, 0)),
+        Ok(Recovery::Retry)
+    );
+    assert_eq!(
+        unique(recover(last, Finding::Boundary, 0)),
+        Ok(Recovery::Dimensions)
+    );
+    assert_eq!(
+        unique(recover(Origin::Feed, Finding::Empty, 0)),
+        Ok(Recovery::EndStack)
+    );
+    assert_eq!(
+        unique(recover(Origin::Other, Finding::Empty, 0)),
+        Ok(Recovery::Abort)
+    );
+}
+
+#[test]
+fn the_same_sense_bytes_cannot_finish_a_partial_sheet_or_retry_stored_bytes() {
+    for back in [false, true] {
+        for stored in [false, true] {
+            for sequence in 0..=255 {
+                let source = Origin::Image {
+                    back,
+                    sequence,
+                    stored,
+                };
+                for attempts in [0, 99, 100, 255] {
+                    let outcome = |report| unique(recover(source, report, attempts));
+                    assert_eq!(
+                        outcome(Finding::Empty) == Ok(Recovery::EndStack),
+                        !back && !stored && sequence == 0
+                    );
+                    assert_eq!(
+                        outcome(Finding::Pending) == Ok(Recovery::Retry),
+                        !stored && attempts < 100
+                    );
+                    assert_eq!(
+                        outcome(Finding::Pending) == Ok(Recovery::DataLimit),
+                        !stored && attempts >= 100
+                    );
+                    assert_eq!(outcome(Finding::Boundary), Ok(Recovery::Dimensions));
+                    assert_eq!(outcome(Finding::Invalid), Ok(Recovery::Abort));
+                    assert_eq!(outcome(Finding::Fault), Ok(Recovery::Abort));
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,216 @@
+use super::{
+    End, Finding, Origin, Position, Read, Recovery, Reply, Sense, diagnose, end, read, recover,
+    unique,
+};
+
+#[kani::proof]
+#[kani::unwind(11)]
+fn read_partition() {
+    let at: Position = kani::any();
+    let reply: Reply = kani::any();
+    let busy: u8 = kani::any();
+    let Ok(choice) = unique(read(at, reply, busy)) else {
+        panic!("image rules must be exhaustive and disjoint");
+    };
+    let number = (2 * u64::from(at.sheets) + u64::from(at.back)) % 256;
+    let identified =
+        reply.length >= 2 && u64::from(reply.page) == number && reply.sequence == at.sequence;
+    let valid_data = matches!(reply.status, 0 | 2) && identified;
+    let accepted = matches!(choice, Read::Advance | Read::SequenceLimit | Read::Ask);
+    assert_eq!(accepted && reply.length > 2, valid_data && reply.length > 2);
+    assert_eq!(
+        choice == Read::Ask,
+        reply.status == 2 && (identified || reply.length == 0)
+    );
+    assert_eq!(
+        choice == Read::Advance,
+        reply.status == 0 && identified && at.sequence < 255
+    );
+    assert_eq!(
+        choice == Read::SequenceLimit,
+        reply.status == 0 && identified && at.sequence == 255
+    );
+    assert_eq!(choice == Read::Wait, reply.status == 8 && busy < 100);
+    assert_eq!(choice == Read::BusyLimit, reply.status == 8 && busy >= 100);
+    assert_eq!(choice == Read::Refused, !matches!(reply.status, 0 | 2 | 8));
+    assert_eq!(
+        choice == Read::Short,
+        matches!((reply.status, reply.length), (0, 0 | 1) | (2, 1))
+    );
+    if matches!(reply.status, 0 | 2) && reply.length >= 2 && !identified {
+        assert_eq!(choice == Read::WrongPage, u64::from(reply.page) != number);
+        assert_eq!(
+            choice == Read::WrongSequence,
+            u64::from(reply.page) == number
+        );
+    }
+    kani::cover!(
+        choice == Read::Short && reply.status == 2,
+        "one byte on check"
+    );
+    kani::cover!(
+        choice == Read::WrongPage && at.sheets == 1 && at.back && reply.page == 2,
+        "repeated front on fourth side"
+    );
+    kani::cover!(
+        choice == Read::WrongSequence && reply.status == 0,
+        "out of order fragment"
+    );
+    kani::cover!(
+        choice == Read::Ask && at.sequence == 255 && reply.length > 2,
+        "last fragment with final sequence"
+    );
+    kani::cover!(
+        choice == Read::Advance && at.sheets == 128 && !at.back && reply.page == 0,
+        "page zero after wrap"
+    );
+    kani::cover!(choice == Read::SequenceLimit, "refuse sequence reuse");
+    kani::cover!(
+        choice == Read::Wait && reply.length == 34,
+        "ignore busy bytes"
+    );
+    kani::cover!(choice == Read::BusyLimit, "bounded busy streak");
+    kani::cover!(
+        choice == Read::Refused && reply.status == u32::MAX,
+        "unknown wire status"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn sense_partition() {
+    let sense: Sense = kani::any();
+    let Ok(finding) = unique(diagnose(sense)) else {
+        panic!("sense rules must be exhaustive and disjoint");
+    };
+    let current = sense.response & 127 == 0x70;
+    let returned = (usize::from(sense.additional) + 8).min(18);
+    let valid = current && sense.additional <= 244 && returned >= 14 && sense.length == returned;
+    let key = sense.flags % 16;
+    let codes = (key, sense.code, sense.qualifier);
+    assert_eq!(finding == Finding::Invalid, !valid);
+    assert_eq!(finding == Finding::Empty, valid && codes == (3, 128, 3));
+    assert_eq!(finding == Finding::Pending, valid && codes == (3, 128, 19));
+    assert_eq!(
+        finding == Finding::Boundary,
+        valid && key == 0 && sense.flags & 64 != 0
+    );
+    kani::cover!(
+        finding == Finding::Invalid && codes == (3, 128, 3) && !current,
+        "foreign format with empty bytes"
+    );
+    kani::cover!(
+        finding == Finding::Empty && sense.response == 0xf0,
+        "current exhaustion"
+    );
+    kani::cover!(
+        finding == Finding::Boundary && sense.flags == 0x60,
+        "end with residual"
+    );
+    kani::cover!(
+        finding == Finding::Pending && sense.flags == 0x23,
+        "pending with residual"
+    );
+    kani::cover!(
+        finding == Finding::Fault && sense.flags == 0x43,
+        "error overrides end flag"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn recovery_partition() {
+    let origin: Origin = kani::any();
+    let finding: Finding = kani::any();
+    let attempts: u8 = kani::any();
+    let Ok(choice) = unique(recover(origin, finding, attempts)) else {
+        panic!("recovery rules must be exhaustive and disjoint");
+    };
+    match origin {
+        Origin::Feed => assert_eq!(
+            choice,
+            if finding == Finding::Empty {
+                Recovery::EndStack
+            } else {
+                Recovery::Abort
+            }
+        ),
+        Origin::Other => assert_eq!(choice, Recovery::Abort),
+        Origin::Image {
+            back,
+            sequence,
+            stored,
+        } => {
+            assert_eq!(
+                choice == Recovery::EndStack,
+                finding == Finding::Empty && !back && sequence == 0 && !stored
+            );
+            assert_eq!(choice == Recovery::Dimensions, finding == Finding::Boundary);
+            assert_eq!(
+                choice == Recovery::Retry,
+                finding == Finding::Pending && !stored && attempts < 100
+            );
+            assert_eq!(
+                choice == Recovery::DataLimit,
+                finding == Finding::Pending && !stored && attempts >= 100
+            );
+            kani::cover!(choice == Recovery::EndStack, "empty first front");
+            kani::cover!(
+                choice == Recovery::Abort && finding == Finding::Empty && back,
+                "empty back is incomplete"
+            );
+            kani::cover!(
+                choice == Recovery::Abort && finding == Finding::Pending && stored,
+                "no retry after data"
+            );
+        }
+    }
+    kani::cover!(choice == Recovery::Dimensions, "end permits dimensions");
+    kani::cover!(
+        choice == Recovery::EndStack && origin == Origin::Feed,
+        "empty feed"
+    );
+    kani::cover!(
+        choice == Recovery::Retry && attempts == 99,
+        "last data retry"
+    );
+    kani::cover!(
+        choice == Recovery::DataLimit && attempts == 100,
+        "exhausted data retries"
+    );
+    kani::cover!(
+        choice == Recovery::Abort && origin == Origin::Other,
+        "refusal stays a failure"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn end_partition() {
+    let status: u32 = kani::any();
+    let busy: u8 = kani::any();
+    let failed = kani::any();
+    let Ok(choice) = unique(end(status, busy, failed)) else {
+        panic!("end rules must be exhaustive and disjoint");
+    };
+    assert_eq!(choice == End::Complete, !failed && status == 0);
+    assert_eq!(choice == End::Wait, busy < 100 && status == 8);
+    assert_eq!(choice == End::Ask, status == 2);
+    if matches!(choice, End::Preserve | End::Fail) {
+        assert_eq!(choice == End::Preserve, failed);
+    }
+    kani::cover!(
+        choice == End::Ask && !failed,
+        "refused end after exhaustion"
+    );
+    kani::cover!(choice == End::Wait && failed, "busy after failure");
+    kani::cover!(
+        choice == End::Preserve && status == 0,
+        "cleanup cannot erase an error"
+    );
+    kani::cover!(
+        choice == End::Fail && busy == 100 && status == 8,
+        "end retry limit"
+    );
+    kani::cover!(choice == End::Complete, "successful end");
+}

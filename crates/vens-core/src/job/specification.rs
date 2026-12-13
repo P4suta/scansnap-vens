@@ -1,0 +1,198 @@
+//! The iX1300 rules use wire values and counts of completed sheets.
+//! Keep driver types, constants, and parsing routines out of the specification.
+
+#[cfg(test)]
+mod examples;
+#[cfg(kani)]
+mod proofs;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Violation {
+    Missing,
+    Overlap,
+}
+
+pub(super) fn unique<T, const N: usize>(rules: [(bool, T); N]) -> Result<T, Violation> {
+    let mut selected = None;
+    for (applies, consequence) in rules {
+        if applies && selected.replace(consequence).is_some() {
+            return Err(Violation::Overlap);
+        }
+    }
+    selected.ok_or(Violation::Missing)
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub(super) struct Position {
+    pub sheets: u32,
+    pub back: bool,
+    pub sequence: u8,
+}
+
+impl Position {
+    // Section 8.3 numbers sides modulo 256, independently of the host's sheet count.
+    pub fn page(self) -> u8 {
+        let ordinal = (u64::from(self.sheets) << 1) | u64::from(self.back);
+        ordinal.to_le_bytes()[0]
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub(super) struct Reply {
+    pub status: u32,
+    pub length: usize,
+    pub page: u8,
+    pub sequence: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Read {
+    Wait,
+    BusyLimit,
+    Refused,
+    Short,
+    WrongPage,
+    WrongSequence,
+    Advance,
+    SequenceLimit,
+    Ask,
+}
+
+// Sections 7.2, 8.1, and 8.3.
+// A busy reply can carry bytes that don't belong to the image.
+// The retry limit, the empty check response, and refusal to reuse a sequence are host policy.
+pub(super) fn read(at: Position, reply: Reply, busy: u8) -> [(bool, Read); 9] {
+    let image = matches!(reply.status, 0 | 2);
+    let check = reply.status == 2;
+    let bare_check = check && reply.length == 0;
+    let prefix = image && reply.length >= 2;
+    let page = reply.page == at.page();
+    let sequence = reply.sequence == at.sequence;
+    let matches = prefix && page && sequence;
+    [
+        (reply.status == 8 && busy < 100, Read::Wait),
+        (reply.status == 8 && busy >= 100, Read::BusyLimit),
+        (!image && reply.status != 8, Read::Refused),
+        (image && reply.length < 2 && !bare_check, Read::Short),
+        (prefix && !page, Read::WrongPage),
+        (prefix && page && !sequence, Read::WrongSequence),
+        (matches && !check && at.sequence < 255, Read::Advance),
+        (matches && !check && at.sequence == 255, Read::SequenceLimit),
+        (bare_check || (matches && check), Read::Ask),
+    ]
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub(super) struct Sense {
+    pub length: usize,
+    pub response: u8,
+    pub additional: u8,
+    pub flags: u8,
+    pub code: u8,
+    pub qualifier: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub(super) enum Finding {
+    Invalid,
+    Boundary,
+    Empty,
+    Pending,
+    Fault,
+}
+
+// `SPC-3` sections 4.3.4.6 and 4.5.3, plus iX1300 section 8.7.
+// Only current fixed-format data can justify progress on the outstanding command.
+pub(super) fn diagnose(sense: Sense) -> [(bool, Finding); 5] {
+    let current = matches!(sense.response, 0x70 | 0xf0);
+    let valid = current
+        && matches!(
+            (sense.additional, sense.length),
+            (6, 14) | (7, 15) | (8, 16) | (9, 17) | (10..=244, 18)
+        );
+    let boundary = sense.flags & 0x4f == 0x40;
+    let medium = sense.flags & 15 == 3 && sense.code == 0x80;
+    let empty = medium && sense.qualifier == 3;
+    let pending = medium && sense.qualifier == 0x13;
+    [
+        (!valid, Finding::Invalid),
+        (valid && boundary, Finding::Boundary),
+        (valid && empty, Finding::Empty),
+        (valid && pending, Finding::Pending),
+        (valid && !boundary && !empty && !pending, Finding::Fault),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub(super) enum Origin {
+    Feed,
+    Image {
+        back: bool,
+        sequence: u8,
+        stored: bool,
+    },
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Recovery {
+    Dimensions,
+    EndStack,
+    Retry,
+    DataLimit,
+    Abort,
+}
+
+// Sections 8.3 and 8.5 place exhaustion at a sheet boundary.
+// Data attached to a temporary or empty report contradicts either diagnosis.
+pub(super) fn recover(origin: Origin, finding: Finding, attempts: u8) -> [(bool, Recovery); 5] {
+    let image = matches!(origin, Origin::Image { .. });
+    let idle = matches!(origin, Origin::Image { stored: false, .. });
+    let between = matches!(
+        origin,
+        Origin::Feed
+            | Origin::Image {
+                back: false,
+                sequence: 0,
+                stored: false,
+            }
+    );
+    let boundary = image && finding == Finding::Boundary;
+    let exhausted = between && finding == Finding::Empty;
+    let pending = idle && finding == Finding::Pending;
+    [
+        (boundary, Recovery::Dimensions),
+        (exhausted, Recovery::EndStack),
+        (pending && attempts < 100, Recovery::Retry),
+        (pending && attempts >= 100, Recovery::DataLimit),
+        (!boundary && !exhausted && !pending, Recovery::Abort),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum End {
+    Wait,
+    Ask,
+    Complete,
+    Preserve,
+    Fail,
+}
+
+// Sections 8.1 and 8.5 require D6 after exhaustion.
+// The host preserves the first failure while collecting diagnostics.
+pub(super) fn end(status: u32, busy: u8, failed: bool) -> [(bool, End); 5] {
+    let retry = status == 8 && busy < 100;
+    let terminal = status != 2 && !retry;
+    [
+        (retry, End::Wait),
+        (status == 2, End::Ask),
+        (status == 0 && !failed, End::Complete),
+        (terminal && failed, End::Preserve),
+        (terminal && status != 0 && !failed, End::Fail),
+    ]
+}

@@ -10,6 +10,53 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "job::specification::proofs::read_partition",
+        &[
+            "one byte on check",
+            "repeated front on fourth side",
+            "out of order fragment",
+            "last fragment with final sequence",
+            "page zero after wrap",
+            "refuse sequence reuse",
+            "ignore busy bytes",
+            "bounded busy streak",
+            "unknown wire status",
+        ],
+    ),
+    Proof::core(
+        "job::specification::proofs::sense_partition",
+        &[
+            "foreign format with empty bytes",
+            "current exhaustion",
+            "end with residual",
+            "pending with residual",
+            "error overrides end flag",
+        ],
+    ),
+    Proof::core(
+        "job::specification::proofs::recovery_partition",
+        &[
+            "empty first front",
+            "empty back is incomplete",
+            "no retry after data",
+            "end permits dimensions",
+            "empty feed",
+            "last data retry",
+            "exhausted data retries",
+            "refusal stays a failure",
+        ],
+    ),
+    Proof::core(
+        "job::specification::proofs::end_partition",
+        &[
+            "refused end after exhaustion",
+            "busy after failure",
+            "cleanup cannot erase an error",
+            "end retry limit",
+            "successful end",
+        ],
+    ),
+    Proof::core(
         "scan::proofs::page_cycle",
         &["last page", "page wrap", "sheet wrap"],
     ),

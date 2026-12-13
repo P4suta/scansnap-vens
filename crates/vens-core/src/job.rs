@@ -1,5 +1,7 @@
 #[cfg(kani)]
 mod proofs;
+#[cfg(any(test, kani))]
+mod specification;
 
 use core::num::NonZeroU16;
 
