@@ -747,18 +747,28 @@ fn inventory_matches(package: &str, log: &str) -> bool {
         .map(|proof| proof.harness)
         .collect();
     let mut names = Vec::new();
-    let mut total = None;
-    for row in log.lines().filter_map(|line| line.strip_prefix('|')) {
-        let mut fields = row.split('|').map(str::trim);
-        match (fields.next(), fields.next(), fields.next()) {
-            (Some(""), Some(name), Some(harness)) if name == crate_name => names.push(harness),
-            (Some("Total"), Some(""), Some(count)) => total = count.parse::<usize>().ok(),
-            _ => {}
+    let mut heading = false;
+    let mut complete = false;
+    for line in log.lines().filter_map(|line| line.strip_prefix('|')) {
+        if line.starts_with('-') {
+            continue;
+        }
+        let Some(row) = line.strip_suffix('|') else {
+            return false;
+        };
+        let fields: Vec<_> = row.split('|').map(str::trim).collect();
+        match (heading, complete, fields.as_slice()) {
+            (false, false, ["", "Crate", "Harness"]) => heading = true,
+            (true, false, ["", name, harness]) if *name == crate_name => names.push(*harness),
+            (true, false, ["Total", "", count]) if count.parse() == Ok(names.len()) => {
+                complete = true;
+            }
+            _ => return false,
         }
     }
     expected.sort_unstable();
     names.sort_unstable();
-    !expected.is_empty() && total == Some(expected.len()) && names == expected
+    complete && !expected.is_empty() && names == expected
 }
 
 pub(super) const PACKAGES: &[&str] = &[

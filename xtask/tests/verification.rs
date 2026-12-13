@@ -91,7 +91,8 @@ esac
 
 #[test]
 fn an_unregistered_harness_stops_the_full_proof_run() {
-    let inventory = "|       | vens_core | job::proofs::unregistered |\n| Total |           | 1 |";
+    let inventory =
+        "| | Crate | Harness |\n| | vens_core | job::proofs::unregistered |\n| Total | | 1 |";
     let outcome = Fixture::new().and_then(|fixture| {
         let run = fixture.run(&["prove"], inventory, "1", "")?;
         let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
@@ -111,6 +112,33 @@ fn an_unregistered_harness_stops_the_full_proof_run() {
             false
         ))
     );
+}
+
+#[test]
+fn a_package_needs_one_complete_inventory_before_its_first_proof() {
+    const HEADING: &str = "|       | Crate    | Harness |";
+    const ENTRY: &str = "|       | vens_cli | report::proofs::recovery_sheet |";
+    const TOTAL: &str = "| Total |          | 1 |";
+    let valid = format!("{HEADING}\n{ENTRY}\n{TOTAL}");
+    for (report, complete) in [
+        (valid.clone(), true),
+        (format!("{valid}\n{TOTAL}"), false),
+        (format!("| Total | | 0 |\n{valid}"), false),
+        (
+            format!("{HEADING}\n{ENTRY}\n| | other | unknown |\n{TOTAL}"),
+            false,
+        ),
+        (format!("{HEADING}\n{ENTRY}"), false),
+        (format!("{ENTRY}\n{TOTAL}"), false),
+        (format!("{HEADING}\n{TOTAL}\n{ENTRY}"), false),
+    ] {
+        let result = Fixture::new().and_then(|fixture| {
+            fixture.run(&["prove", "vens-cli"], &report, "1", "")?;
+            let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+            Ok(commands.contains("--harness report::proofs::recovery_sheet"))
+        });
+        assert_eq!(result.ok(), Some(complete), "{report}");
+    }
 }
 
 #[test]
