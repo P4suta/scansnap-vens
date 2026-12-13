@@ -2,8 +2,6 @@ use vens_daemon::capture::Pdf;
 use vens_emulator::network::FixtureNetwork;
 use vens_net::{host::DirectorySink, operation, trace};
 
-const STACK: &str = include_str!("../../../fixtures/emulator/traces/three-duplex-sheets.trace");
-
 fn object(pdf: &str, reference: u32) -> Option<&str> {
     let (_, start) = pdf.split_once(&format!("\n{reference} 0 obj\n"))?;
     start.split_once("\nendobj").map(|(object, _)| object)
@@ -14,24 +12,6 @@ fn after_bytes<'a>(bytes: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
         .windows(marker.len())
         .position(|part| part == marker)?;
     bytes.get(start.saturating_add(marker.len())..)
-}
-
-fn marked_fixture() -> Option<Vec<trace::Event>> {
-    let mut events = trace::parse(STACK).ok()?;
-    let marker = [0xff, 0xd8, 0xff, 0xfe, 0x00, 0x11];
-    let mut sides = 0_u8;
-    for event in &mut events {
-        if let Some(start) = event
-            .bytes
-            .windows(marker.len())
-            .position(|part| part == marker)
-        {
-            let comment = event.bytes.get_mut(start.saturating_add(marker.len()))?;
-            *comment = b'A'.saturating_add(sides);
-            sides = sides.saturating_add(1);
-        }
-    }
-    (sides == 6).then_some(events)
 }
 
 fn button_capture(events: Vec<trace::Event>) -> Option<(Vec<String>, usize)> {
@@ -65,7 +45,7 @@ fn a_misnumbered_back_leaves_no_partial_button_document() {
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
         let output = tempfile::tempdir().ok()?;
-        let frames = marked_fixture()?;
+        let frames = vens_emulator::marked_stack()?;
         let mut network = FixtureNetwork::new(frames.clone())?;
         let mut pdf = Pdf::default();
         operation::scan(&mut network, std::net::Ipv4Addr::BROADCAST, &mut pdf)
