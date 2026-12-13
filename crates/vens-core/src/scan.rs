@@ -112,7 +112,7 @@ impl SheetIndex {
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Sequence(u8);
 
-#[cfg(kani)]
+#[cfg(any(test, kani))]
 pub(crate) const fn counters(sheets: u32, sequence: u8) -> (SheetIndex, Sequence) {
     (SheetIndex(sheets.to_le_bytes()[0]), Sequence(sequence))
 }
@@ -343,5 +343,24 @@ impl Command {
             Payload::Parameters(bytes) => bytes,
             Payload::StartJob(bytes) => bytes,
         }
+    }
+}
+
+#[test]
+fn proof_inputs_match_two_cycles_of_scanner_commands() {
+    let mut sheet = SheetIndex::FIRST;
+    for completed in 0..512 {
+        let mut sequence = Some(Sequence::FIRST);
+        for number in 0..=u8::MAX {
+            let (index, serial) = counters(completed, number);
+            assert_eq!(index, sheet);
+            for side in [Side::Front, Side::Back] {
+                let expected = sequence.map(|value| Command::read_image(side, sheet, value));
+                assert_eq!(Some(Command::read_image(side, index, serial)), expected);
+            }
+            sequence = sequence.and_then(Sequence::next);
+        }
+        assert_eq!(sequence, None);
+        sheet = sheet.next();
     }
 }
