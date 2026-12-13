@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, Ipv6Addr},
@@ -290,7 +293,8 @@ impl<S: Read + Write> Incoming<'_, S> {
 ///
 /// # Errors
 ///
-/// Fails when the connection fails, times out, or closes early, and when the request is malformed, too large, or framed ambiguously.
+/// Reports connection failures, timeouts, and early disconnects.
+/// Rejects malformed requests, ambiguous framing, and requests that exceed the size limits.
 pub fn read_request<S: Read + Write>(
     stream: &mut S,
     limits: Limits,

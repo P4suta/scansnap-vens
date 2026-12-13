@@ -9,6 +9,16 @@ pub(super) struct Proof {
 }
 
 const PROOFS: &[Proof] = &[
+    Proof::daemon(
+        "http::proofs::next_document",
+        &[
+            "all image fragments",
+            "jam after delivery",
+            "possible overlap after delivery",
+            "scan failure after delivery",
+            "gap after delivery",
+        ],
+    ),
     Proof::network(
         "session::registration::registration_status",
         &[
