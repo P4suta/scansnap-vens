@@ -152,27 +152,27 @@ fn all_status_classes_have_one_rule_including_both_retry_limits() {
 }
 
 #[test]
-fn a_checked_sense_request_never_requests_another_diagnosis() {
+fn a_diagnosis_cannot_skip_cleanup_or_start_another_diagnosis() {
     use super::{Action, Cleanup, cleanup};
 
     for busy in 0..=u8::MAX {
-        assert_eq!(
-            unique(cleanup(Cleanup::ReadSense, 2, busy)),
-            Ok(Action::SendEnd)
-        );
-        assert_eq!(
-            unique(cleanup(Cleanup::End, 2, busy)),
-            Ok(Action::DiagnoseEnd)
-        );
-        assert_eq!(
-            unique(cleanup(Cleanup::EndSense, 2, busy)),
-            Ok(Action::Report)
-        );
         for status in [0, 2, 8, 9, u32::MAX] {
-            for stage in [Cleanup::ReadSense, Cleanup::End, Cleanup::EndSense] {
-                let action = unique(cleanup(stage, status, busy));
-                assert!(action.is_ok());
-                assert_eq!(action == Ok(Action::Wait), status == 8 && busy < 100);
+            let ending = if status == 2 {
+                Action::DiagnoseEnd
+            } else {
+                Action::Report
+            };
+            for (stage, next) in [
+                (Cleanup::ReadSense, Action::SendEnd),
+                (Cleanup::End, ending),
+                (Cleanup::EndSense, Action::Report),
+            ] {
+                let expected = if status == 8 && busy < 100 {
+                    Action::Wait
+                } else {
+                    next
+                };
+                assert_eq!(unique(cleanup(stage, status, busy)), Ok(expected));
             }
         }
     }
