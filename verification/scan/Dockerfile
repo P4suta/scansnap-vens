@@ -1,17 +1,22 @@
-ARG BUNDLE=bundle-${TARGETARCH}
 FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS compiler
 ENV CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 RUN timeout -s KILL 900 cargo install --locked kani-verifier --version 0.68.0
 
-FROM compiler AS bundle-arm64
-ADD --checksum=sha256:0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-aarch64-unknown-linux-gnu.tar.gz /tmp/kani.tar.gz
-
-FROM compiler AS bundle-amd64
-ADD --checksum=sha256:32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3 https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-x86_64-unknown-linux-gnu.tar.gz /tmp/kani.tar.gz
-
-FROM ${BUNDLE} AS tools
-RUN timeout -s KILL 900 cargo kani setup --use-local-bundle /tmp/kani.tar.gz \
-    && timeout -s KILL 900 cargo install --locked cargo-mutants --version 27.1.0
+FROM compiler AS tools
+ARG TARGETARCH
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        arm64) arch=aarch64; digest=0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c ;; \
+        amd64) arch=x86_64; digest=32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3 ;; \
+        *) echo "Unsupported verification architecture $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    url="https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-${arch}-unknown-linux-gnu.tar.gz"; \
+    curl --proto '=https' --fail --silent --show-error --location --max-time 900 "$url" -o /tmp/kani.tar.gz; \
+    printf '%s  /tmp/kani.tar.gz\n' "$digest" > /tmp/kani.sha256; \
+    sha256sum --check --strict /tmp/kani.sha256; \
+    timeout -s KILL 900 cargo kani setup --use-local-bundle /tmp/kani.tar.gz; \
+    rm -f /tmp/kani.tar.gz /tmp/kani.sha256
+RUN timeout -s KILL 900 cargo install --locked cargo-mutants --version 27.1.0
 WORKDIR /work
 ENTRYPOINT ["timeout", "-s", "KILL", "900"]
 
