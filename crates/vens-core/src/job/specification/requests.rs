@@ -1,5 +1,5 @@
 //! Read the request as a peer would, using only sections 7.1 and 8.1 through 8.4.
-//! The supported profile fixes the unknown settings to the recorded bytes.
+//! The supported host profile fixes unlisted bytes and unknown settings to the recordings.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
@@ -52,7 +52,11 @@ pub(crate) fn decode(header: &[u8], payload: &[u8]) -> Option<Operation> {
         || word(header, 0)? != 64_u32.checked_add(sent)?
         || header.get(4..8)? != b"VENS"
         || word(header, 8)? != 1
+        || word(header, 12)? != 0
+        || header.get(22..24)? != [0, 0]
+        || word(header, 28)? != 0
         || word(header, 40)? != sent
+        || word(header, 44)? != 0
     {
         return None;
     }

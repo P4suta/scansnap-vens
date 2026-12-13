@@ -320,6 +320,22 @@ fn the_empty_chute_never_starts_a_scan() {
 }
 
 #[test]
+fn the_initial_status_request_fixes_every_header_byte() {
+    let header = EMPTY
+        .lines()
+        .find_map(|line| line.strip_prefix("command > "))
+        .unwrap_or_default();
+    assert_eq!(header.len(), 128);
+    assert!(header.is_ascii());
+    for (offset, digit) in header.char_indices() {
+        let mut changed = String::from(header);
+        changed.replace_range(offset..=offset, if digit == '0' { "1" } else { "0" });
+        let altered = EMPTY.replacen(header, &changed, 1);
+        assert!(recorded_scan(&altered, &[]).is_err(), "digit {offset}");
+    }
+}
+
+#[test]
 fn the_recorded_duplex_job_delivers_two_sides() {
     assert_eq!(recorded_scan(ONE, &[(1, 3648)]), Ok(()));
 }

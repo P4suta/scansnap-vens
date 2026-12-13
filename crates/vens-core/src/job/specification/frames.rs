@@ -66,9 +66,13 @@ fn describes(operation: Operation, header: &[u8], data: &[u8]) -> bool {
         && header[..4] == (64 + outgoing).to_be_bytes()
         && header[4..8] == *b"VENS"
         && header[8..12] == [0, 0, 0, 1]
+        && header[12..16] == [0; 4]
+        && header[22..24] == [0; 2]
+        && header[28..32] == [0; 4]
         && header[32..36] == length.to_be_bytes()
         && header[36..40] == incoming.to_be_bytes()
         && header[40..44] == outgoing.to_be_bytes()
+        && header[44..48] == [0; 4]
         && header[48..] == block
 }
 
