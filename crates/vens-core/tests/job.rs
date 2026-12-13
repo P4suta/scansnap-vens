@@ -236,6 +236,27 @@ fn one_duplex_sheet_yields_two_corrected_sides_and_ends_the_job() {
 }
 
 #[test]
+fn a_side_cannot_wrap_its_image_sequence() {
+    let mut replies = with(setup(), &[(GOOD, Vec::new())]);
+    replies.extend((0..=u8::MAX).map(|sequence| (GOOD, [0, sequence, 0xAA].to_vec())));
+    replies.push((GOOD, Vec::new()));
+    let seen = drive(&replies);
+    assert!(seen.ends_with(&[
+        Seen::Read {
+            window: 0,
+            page: 0,
+            sequence: 255
+        },
+        Seen::Store {
+            side: Side::Front,
+            bytes: [0xAA].to_vec()
+        },
+        Seen::Op(0xD6),
+        Seen::Failed(JobError::SequenceExhausted),
+    ]));
+}
+
+#[test]
 fn the_last_image_chunk_counts_even_at_sequence_255() {
     let mut replies = with(setup(), &[(GOOD, Vec::new())]);
     replies.extend((0..u8::MAX).map(|sequence| (GOOD, [0, sequence, 0xAA].to_vec())));
