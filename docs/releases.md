@@ -70,7 +70,7 @@ The first two checks cover up to six operations after reservation.
 A separate induction step starts in any matching scanning state and checks that one permitted operation preserves agreement.
 The operations include a new page, a request for the next page, a successful write, and a failed write that returns the page for retry.
 The checks track order, pending pages, losses, and successful writes.
-An exhaustive test also compares 388,440 paths through 12 operations for simplex and duplex jobs.
+An exhaustive test also compares 387,854 paths through 12 operations for simplex and duplex jobs.
 
 The [queue proof](../crates/vens-escl/src/bridge/proofs.rs) checks one insertion or removal at production capacity with an arbitrary head, length, and slot.
 The [lifecycle checks](../crates/vens-escl/src/bridge/transfer/lifecycle.rs) cover cancellation, delayed writes, faults, and the 10-second and 60-second deadlines.

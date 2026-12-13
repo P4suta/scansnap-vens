@@ -669,6 +669,12 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
         };
         let wanted = !(job.sides == Sides::Front && side == Side::Back);
         let effects = match job.phase {
+            // A client can't distinguish a later page from the missing page.
+            Phase::Scanning { .. } if wanted && job.lost != 0 => {
+                job.lost = job.lost.saturating_add(1);
+                self.keep(job);
+                Effects::none()
+            }
             Phase::Scanning {
                 waiter: Some(responder),
             } if wanted => {

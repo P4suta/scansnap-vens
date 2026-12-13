@@ -1476,6 +1476,40 @@ fn the_257th_page_leaves_the_first_256_available() {
 }
 
 #[test]
+fn a_free_slot_after_a_lost_page_cannot_turn_a_back_into_the_missing_front() {
+    let result = started::<2>(duplex()).map(|(bridge, id)| {
+        let (bridge, log) = feed(
+            bridge,
+            [
+                (2, page(Side::Front, "1")),
+                (3, page(Side::Back, "2")),
+                (4, page(Side::Front, "3")),
+                (5, request(Request::NextDocument(id), "a")),
+                (6, page(Side::Back, "4")),
+                (7, request(Request::NextDocument(id), "b")),
+                (8, request(Request::NextDocument(id), "c")),
+                (9, page(Side::Front, "5")),
+                (10, Input::Finished(Ending::Completed)),
+            ],
+        );
+        assert_eq!(log.get(3), Some(&reply("a", Response::Page("1"))));
+        assert_eq!(log.get(5), Some(&reply("b", Response::Page("2"))));
+        assert_eq!(log.get(6), Some(&Effects::new()));
+        assert_eq!(log.get(7), Some(&Effects::new()));
+        assert_eq!(
+            log.last(),
+            Some(&reply(
+                "c",
+                Response::Conflict(Conflict::Failed(Fault::Lost))
+            ))
+        );
+        status_of(&bridge, 10).and_then(|status| status.job)
+            == Some(info(id, 2, 0, JobState::Aborted))
+    });
+    assert_eq!(result, Some(true));
+}
+
+#[test]
 fn a_full_queue_drops_the_page_and_fails_the_job_after_the_kept_pages() {
     let log = started::<2>(duplex()).map(|(bridge, id)| {
         feed(

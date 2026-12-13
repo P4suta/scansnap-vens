@@ -321,6 +321,8 @@ const PROOFS: &[Proof] = &[
             "retry ahead of two successors",
             "second lost page",
             "saturated loss count",
+            "gap with room in queue",
+            "gap with waiting reader",
             "saturated delivery count",
             "simplex skips full queue",
         ],

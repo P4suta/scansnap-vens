@@ -31,6 +31,10 @@ struct Model {
 
 impl Model {
     fn feed(&mut self, page: u8) -> Option<u8> {
+        if self.lost > 0 {
+            self.lost = self.lost.saturating_add(1);
+            return None;
+        }
         if self.waiting {
             self.waiting = false;
             self.assigned = Some(page);
@@ -205,7 +209,7 @@ fn explore(run: &Run, remaining: u8) -> u32 {
 fn explore_transfers() {
     const OPERATIONS: u8 = 12;
     const SIMPLEX_PATHS: u32 = 177_382;
-    const DUPLEX_PATHS: u32 = 211_058;
+    const DUPLEX_PATHS: u32 = 210_472;
     for (duplex, paths) in [(false, SIMPLEX_PATHS), (true, DUPLEX_PATHS)] {
         assert_eq!(
             Run::reserved(duplex).map(|start| explore(&start, OPERATIONS)),

@@ -28,6 +28,11 @@ After the client retrieves those pages, `NextDocument` returns 409 and the job s
 For example, a bad back on the second sheet of a duplex job leaves three pages available.
 A client can keep the first sheet and reload the stack starting at sheet 2.
 
+The bridge can queue 256 pages while one page is in transit or awaiting a retry.
+If the queue fills and another requested page arrives, the bridge keeps only the pages before the gap.
+Even if space opens up, a later page could look like the missing page to the client.
+After the client collects the saved pages and the scanner finishes, the bridge reports 409 and `Aborted`.
+
 After the scanner finishes, the bridge keeps unread pages for 60 seconds.
 An active write keeps the job alive, and a failed write gives the client another 60 seconds to retry.
 The bridge refuses a new job while a page is waiting, in transit, or available for retry.

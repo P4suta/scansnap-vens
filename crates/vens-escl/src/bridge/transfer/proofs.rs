@@ -138,7 +138,10 @@ fn transfer_invariant() {
     let lost = run.model.lost;
     let full = run.model.second.is_some();
     let wanted = run.duplex || side == Side::Front;
-    let overflowing = matches!(action, Action::Feed) && wanted && full;
+    let incoming = matches!(action, Action::Feed) && wanted;
+    let dropped = incoming && (full || lost > 0);
+    let pending = run.model.pending();
+    let waiting = run.model.waiting;
     let retry =
         matches!(action, Action::Next) && !run.model.writing && run.model.assigned.is_some();
 
@@ -155,15 +158,25 @@ fn transfer_invariant() {
     );
     assert_eq!(
         next.model.lost,
-        if overflowing && lost < u32::MAX {
+        if dropped && lost < u32::MAX {
             lost + 1
         } else {
             lost
         }
     );
+    assert_eq!(
+        pending + u32::from(incoming),
+        next.model.pending() + u32::from(written) + u32::from(dropped)
+    );
+    if incoming && lost > 0 {
+        assert_eq!(next.model.waiting, waiting);
+        assert_eq!(next.model.pending(), pending);
+    }
     kani::cover!(retry && full, "retry ahead of two successors");
-    kani::cover!(overflowing && lost == 1, "second lost page");
-    kani::cover!(overflowing && lost == u32::MAX, "saturated loss count");
+    kani::cover!(dropped && lost == 1 && full, "second lost page");
+    kani::cover!(dropped && lost == u32::MAX, "saturated loss count");
+    kani::cover!(dropped && !full && pending > 0, "gap with room in queue");
+    kani::cover!(dropped && waiting, "gap with waiting reader");
     kani::cover!(written && completed == u32::MAX, "saturated delivery count");
     kani::cover!(
         matches!(action, Action::Feed) && !wanted && full,
