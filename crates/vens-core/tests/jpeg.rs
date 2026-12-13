@@ -164,3 +164,17 @@ fn a_segment_length_below_its_own_field_is_refused_with_its_position() {
         Err(JpegError::InvalidSegment { offset: 2 })
     );
 }
+
+#[test]
+fn an_empty_comment_leaves_the_frame_header_readable() {
+    let mut bytes = [0xFF, 0xD8, 0xFF, 0xFE, 0, 2].to_vec();
+    bytes.extend(image(0xC0).into_iter().skip(2));
+    assert_eq!(set_height(&mut bytes, 9856), Ok(()));
+    assert_eq!(
+        frame_size(&bytes),
+        Ok(FrameSize {
+            height: 9856,
+            width: 2592
+        })
+    );
+}
