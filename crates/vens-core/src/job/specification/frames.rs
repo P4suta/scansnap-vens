@@ -117,6 +117,33 @@ fn command_encoding() {
     kani::cover!(accepted && operation == Operation::End, "end job");
 }
 
+// Two requests for one operation can differ only in the sender addresses.
+// Vary the two lengths independently so accepting even one trailing byte matters.
+#[kani::proof]
+#[kani::unwind(81)]
+fn unique_command() {
+    let first: [u8; 64] = kani::any();
+    let second: [u8; 64] = kani::any();
+    let left: [u8; 81] = kani::any();
+    let right: [u8; 81] = kani::any();
+    let m: usize = kani::any();
+    let n: usize = kani::any();
+    kani::assume(m <= left.len() && n <= right.len());
+    let Some(operation) = decode(&first, &left[..m]) else {
+        return;
+    };
+    if decode(&second, &right[..n]) == Some(operation) {
+        assert!(first[..16] == second[..16]);
+        assert!(first[22..24] == second[22..24]);
+        assert!(first[28..] == second[28..]);
+        assert!(left[..m] == right[..n]);
+        kani::cover!(m == 0 && first != second, "different senders without data");
+        kani::cover!(m == 8 && first == second, "identical start requests");
+        kani::cover!(m == 32 && first != second, "different pre-read senders");
+        kani::cover!(m == 80 && first == second, "identical parameter requests");
+    }
+}
+
 // Sections 5.1, 5.3, and 5.4 define different uses of the same host identity.
 // Read the fields back at their specified widths, including the four-byte trigger port.
 #[kani::proof]

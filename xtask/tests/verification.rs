@@ -168,6 +168,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "rules::frames::command_encoding",
         ),
         (
+            "unique_command",
+            "scan-specification",
+            "rules::frames::unique_command",
+        ),
+        (
             "station_fields",
             "scan-specification",
             "rules::frames::station_fields",

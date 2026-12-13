@@ -118,6 +118,15 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::frames::unique_command",
+        &[
+            "different senders without data",
+            "identical start requests",
+            "different pre-read senders",
+            "identical parameter requests",
+        ],
+    ),
+    Proof::specification(
         "rules::frames::station_fields",
         &[
             "full trigger port",
