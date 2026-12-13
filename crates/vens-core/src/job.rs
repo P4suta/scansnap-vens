@@ -483,6 +483,12 @@ impl Finishing {
         self.height.get()
     }
 
+    /// Ends the job without advancing the side or sheet count.
+    #[must_use]
+    pub const fn rejected(self) -> Step<'static> {
+        self.job.fail(JobError::StorageFailed)
+    }
+
     #[must_use]
     pub const fn finished(self) -> Step<'static> {
         match self.side {

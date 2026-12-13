@@ -514,6 +514,47 @@ fn a_full_sink_never_skips_diagnosis_or_resumes_the_scan() {
 }
 
 #[test]
+fn a_failed_page_write_ends_the_job_before_reading_the_back() {
+    #[derive(Default)]
+    struct CannotPublish(Option<(u32, Side, u16)>);
+
+    impl PageSink for CannotPublish {
+        type Error = Full;
+
+        fn append(&mut self, _: u32, _: Side, _: &[u8]) -> Result<(), Full> {
+            Ok(())
+        }
+
+        fn finish(&mut self, sheet: u32, side: Side, height: u16) -> Result<(), Full> {
+            self.0 = Some((sheet, side, height));
+            Err(Full)
+        }
+    }
+
+    let mut replies = setup();
+    replies.extend([
+        frame(GOOD, &[]),
+        frame(CHECK, &[0, 0, 0xff]),
+        frame(GOOD, &sense(END_OF_SIDE)),
+        frame(GOOD, &pixel_size(1200)),
+    ]);
+    let mut expected = [0xd8, 0xe9, 0xd4, 0xc2, 0xd5, 0xe0, 0x28, 3, 0x28, 0xd6].to_vec();
+    let mut sink = CannotPublish::default();
+    assert_eq!(
+        storage_failure(&replies, &mut sink),
+        Some((Err(ScanError::Sink(Full)), expected.clone(), Vec::new()))
+    );
+    assert_eq!(sink.0.take(), Some((0, Side::Front, 1200)));
+    replies.extend([frame(8, &[]), frame(CHECK, &[]), frame(GOOD, &sense(JAM))]);
+    expected.extend([0xd6, 3]);
+    assert_eq!(
+        storage_failure(&replies, &mut sink),
+        Some((Err(ScanError::Sink(Full)), expected, [Pause::Busy].to_vec()))
+    );
+    assert_eq!(sink.0, Some((0, Side::Front, 1200)));
+}
+
+#[test]
 fn a_stream_failure_stops_the_scan_with_its_cause() {
     assert_eq!(
         scan(&setup(), None).map(|(outcome, _, _)| outcome),

@@ -82,13 +82,17 @@ pub fn run<S: Stream, C: Clock, A: Keepalive, K: PageSink>(
                 }
             }
             Step::Finish(finishing) => {
-                sink.finish(
+                match sink.finish(
                     finishing.sheet_number(),
                     finishing.side(),
                     finishing.height(),
-                )
-                .map_err(ScanError::Sink)?;
-                finishing.finished()
+                ) {
+                    Ok(()) => finishing.finished(),
+                    Err(error) => {
+                        storage_failure = Some(error);
+                        finishing.rejected()
+                    }
+                }
             }
             Step::Done(summary) => break Ok(summary),
             Step::Failed(error) => break Err(ScanError::Job(error)),
