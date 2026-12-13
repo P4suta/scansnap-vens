@@ -81,6 +81,17 @@ fn pixel_size(height: u32) -> Vec<u8> {
 }
 
 fn drive(replies: &[(ScsiStatus, Vec<u8>)]) -> Vec<Seen> {
+    drive_with_storage(replies, Storage::Accept)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Storage {
+    Accept,
+    RejectChunk,
+    RejectPage,
+}
+
+fn drive_with_storage(replies: &[(ScsiStatus, Vec<u8>)], storage: Storage) -> Vec<Seen> {
     let mut seen = Vec::new();
     let mut replies = replies.iter();
     let mut step = start();
@@ -103,14 +114,22 @@ fn drive(replies: &[(ScsiStatus, Vec<u8>)]) -> Vec<Seen> {
                     side: storing.side(),
                     bytes: storing.data().to_vec(),
                 });
-                storing.stored()
+                if storage == Storage::RejectChunk {
+                    storing.rejected()
+                } else {
+                    storing.stored()
+                }
             }
             Step::Finish(finishing) => {
                 seen.push(Seen::Finish {
                     side: finishing.side(),
                     height: finishing.height(),
                 });
-                finishing.finished()
+                if storage == Storage::RejectPage {
+                    finishing.rejected()
+                } else {
+                    finishing.finished()
+                }
             }
             Step::Done(summary) => {
                 seen.push(Seen::Done(summary));
@@ -407,6 +426,36 @@ fn a_rejected_image_can_use_all_three_busy_budgets_without_losing_the_first_erro
         actual: 1,
     })));
     assert_eq!(drive(&replies).get(7..), Some(expected.as_slice()));
+}
+
+#[test]
+fn a_storage_failure_survives_diagnosis_and_a_rejected_end_command() {
+    for (status, storage) in [
+        (GOOD, Storage::RejectChunk),
+        (CHECK, Storage::RejectChunk),
+        (CHECK, Storage::RejectPage),
+    ] {
+        let mut replies = with(
+            setup(),
+            &[(GOOD, Vec::new()), (status, [0, 0, 0xaa].to_vec())],
+        );
+        if status == CHECK {
+            replies.push((GOOD, sense(END_OF_SIDE)));
+        }
+        if storage == Storage::RejectPage {
+            replies.push((GOOD, pixel_size(1200)));
+        }
+        replies.extend([(CHECK, Vec::new()), (GOOD, sense(JAM))]);
+        let seen = drive_with_storage(&replies, storage);
+        assert!(
+            seen.ends_with(&[
+                Seen::Op(0xd6),
+                Seen::Op(3),
+                Seen::Failed(JobError::StorageFailed),
+            ]),
+            "{seen:?}"
+        );
+    }
 }
 
 #[test]

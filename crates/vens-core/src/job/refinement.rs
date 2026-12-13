@@ -59,6 +59,37 @@ pub(super) fn wire_status(status: u32, length: usize) -> ScsiStatus {
     header.status()
 }
 
+// Storage can't cancel a required diagnosis or advance the page position.
+pub(super) fn storage_failed(
+    before: Job,
+    operation: super::specification::requests::Operation,
+    status: u32,
+    step: Step<'_>,
+) {
+    use super::specification::{Diagnosis, Exchange, diagnosis, unique};
+
+    let error = JobError::StorageFailed;
+    let phase = match unique(diagnosis(Exchange::Reserved(operation), status)) {
+        Ok(Diagnosis::Request) => Phase::SenseAfterRejectedRead { error },
+        Ok(Diagnosis::Unchecked) => Phase::EndJob {
+            outcome: Err(error),
+        },
+        _ => panic!("storage outside a reserved job"),
+    };
+    let Step::Execute(next) = step else {
+        panic!("storage failure must start cleanup");
+    };
+    assert_eq!(next.prior_failure(), Some(error));
+    assert_eq!(
+        next.job,
+        Job {
+            phase,
+            busy: 0,
+            ..before
+        }
+    );
+}
+
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::unwind(13)]
@@ -114,6 +145,20 @@ fn image_identifiers() {
             (chunk.sheet_number(), chunk.side()),
             (request.job.sheets, side)
         );
+        storage_failed(
+            Job {
+                no_data: 0,
+                ..request.job
+            },
+            specification::requests::Operation::Image { page, sequence },
+            wire.status,
+            chunk.rejected(),
+        );
+        kani::cover!(
+            check && sequence == 255,
+            "storage refused the last sequence"
+        );
+        kani::cover!(!check && at.back, "storage refused a back fragment");
         chunk.stored()
     } else {
         step
@@ -244,7 +289,7 @@ fn image_identifiers() {
 }
 
 // Fix one command at a time so Kani can remove unrelated phases before checking the buffer.
-fn check_cleanup(pending: Cleanup) -> (u32, u8, Action) {
+fn check_cleanup(pending: Cleanup) -> (u32, u8, Action, JobError) {
     use super::{
         ChunkError, Pause,
         specification::{cleanup, unique},
@@ -336,20 +381,24 @@ fn check_cleanup(pending: Cleanup) -> (u32, u8, Action) {
             assert!(matches!(step, Step::Failed(error) if error == prior));
         }
     }
-    (status, busy, action)
+    (status, busy, action, prior)
 }
 
 #[kani::proof]
 #[kani::unwind(7)]
 fn rejected_read_cleanup() {
-    let (status, busy, action) = check_cleanup(Cleanup::ReadSense);
+    let (status, busy, action, prior) = check_cleanup(Cleanup::ReadSense);
     kani::cover!(
         action == Action::Wait && busy == 99,
         "last rejected read diagnosis retry"
     );
     kani::cover!(
-        status == 2 && action == Action::SendEnd,
+        matches!(prior, JobError::Chunk(_)) && status == 2 && action == Action::SendEnd,
         "diagnosis refused after invalid prefix"
+    );
+    kani::cover!(
+        prior == JobError::StorageFailed && status == 0 && action == Action::SendEnd,
+        "end after storage failure and successful diagnosis"
     );
     kani::cover!(
         status == 8 && busy == 100 && action == Action::SendEnd,
@@ -360,28 +409,37 @@ fn rejected_read_cleanup() {
 #[kani::proof]
 #[kani::unwind(7)]
 fn end_rejected_read() {
-    let (status, busy, action) = check_cleanup(Cleanup::End);
+    let (status, busy, action, prior) = check_cleanup(Cleanup::End);
+    let prefix = matches!(prior, JobError::Chunk(_));
     kani::cover!(
-        action == Action::DiagnoseEnd,
+        prefix && action == Action::DiagnoseEnd,
         "rejected end keeps prefix error"
     );
     kani::cover!(
-        status == 0 && action == Action::Report,
+        prefix && status == 0 && action == Action::Report,
         "successful end keeps prefix error"
     );
     kani::cover!(
-        busy == 99 && action == Action::Wait,
+        prefix && busy == 99 && action == Action::Wait,
         "last end retry after invalid prefix"
+    );
+    kani::cover!(
+        prior == JobError::StorageFailed && action == Action::DiagnoseEnd,
+        "rejected end keeps storage error"
     );
 }
 
 #[kani::proof]
 #[kani::unwind(7)]
 fn diagnose_rejected_end() {
-    let (status, busy, action) = check_cleanup(Cleanup::EndSense);
+    let (status, busy, action, prior) = check_cleanup(Cleanup::EndSense);
     kani::cover!(
-        status == 2 && action == Action::Report,
+        matches!(prior, JobError::Chunk(_)) && status == 2 && action == Action::Report,
         "prefix error after two refused diagnoses"
+    );
+    kani::cover!(
+        prior == JobError::StorageFailed && status == 2 && action == Action::Report,
+        "storage error after a refused diagnosis"
     );
     kani::cover!(
         status == 8 && busy == 100 && action == Action::Report,

@@ -272,6 +272,16 @@ fn page_dimensions() {
             assert_eq!(page.side(), side);
             assert_eq!(page.sheet_number(), request.job.sheets);
             assert_eq!(u32::from(page.height()), lines);
+            super::refinement::storage_failed(
+                request.job,
+                super::specification::requests::Operation::Measure { page: bytes[10] },
+                0,
+                page.rejected(),
+            );
+            kani::cover!(
+                side == Side::Back && lines == 65535,
+                "storage refused a measured back"
+            );
             lines
         }
         Height::OutOfRange(lines) => {
