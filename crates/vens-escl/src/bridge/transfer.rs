@@ -113,7 +113,7 @@ impl Run {
             Action::Next if model.waiting => Some(Unavailable::Superseded),
             Action::Feed | Action::Next | Action::Success | Action::Failure => None,
         };
-        let (input, expected) = match action {
+        let ((bridge, effects), expected) = match action {
             Action::Feed => {
                 self.fed = self.fed.saturating_add(1);
                 let page = self.fed;
@@ -124,27 +124,28 @@ impl Run {
                 };
                 let wanted = self.duplex || side == Side::Front;
                 let transfer = if wanted { model.feed(page) } else { None };
-                (Input::Page { side, page }, transfer)
-            }
-            Action::Next => (request(Request::NextDocument(id)), model.next()),
-            Action::Success => {
-                model.writing = false;
-                model.assigned = None;
-                model.completed = model.completed.saturating_add(1);
-                (Input::PageWritten { id, returned: None }, None)
-            }
-            Action::Failure => {
-                model.writing = false;
                 (
-                    Input::PageWritten {
-                        id,
-                        returned: model.assigned,
-                    },
+                    self.bridge.handle(Input::Page { side, page }, NOW),
+                    transfer,
+                )
+            }
+            Action::Next => (
+                self.bridge.handle(request(Request::NextDocument(id)), NOW),
+                model.next(),
+            ),
+            Action::Success | Action::Failure => {
+                model.writing = false;
+                if matches!(action, Action::Success) {
+                    model.assigned = None;
+                    model.completed = model.completed.saturating_add(1);
+                }
+                let returned = model.assigned;
+                (
+                    self.bridge.handle(Input::PageWritten { id, returned }, NOW),
                     None,
                 )
             }
         };
-        let (bridge, effects) = self.bridge.handle(input, NOW);
         if let Some(page) = expected {
             assert!(
                 matches!(effects.0, [Some(Effect::Transfer { id: job, page: actual, .. }), None]
