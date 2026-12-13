@@ -10,6 +10,19 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "job::proofs::reservation_profile",
+        &[
+            "search type",
+            "keepalive interface version",
+            "normal release flag",
+            "normal scan mode",
+            "default trigger port",
+            "leap day",
+            "last registered byte",
+            "reservation padding",
+        ],
+    ),
+    Proof::core(
         "wire::proofs::wire_fields",
         &[
             "last image request byte",

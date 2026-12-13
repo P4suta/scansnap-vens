@@ -5,6 +5,7 @@ use core::str::Lines;
 use std::{format, string::String, vec::Vec};
 
 use super::requests::{Operation, decode};
+use super::station::Station;
 use super::{
     End, Feed, Finding, Height, Origin, Position, Read, Recovery, Reply, Sense, diagnose,
     dimensions, end, preflight, read, recover, unique,
@@ -17,6 +18,12 @@ const THREE: &str =
 
 type Check<T> = Result<T, String>;
 
+// The redactor fixes the network addresses, date, and port in all three captures.
+const HOST: Station = Station {
+    address: [192, 0, 2, 12],
+    mac: [2, 0x76, 0x65, 0x6e, 0x73, 1],
+};
+
 #[track_caller]
 fn compare<T: Copy + PartialEq + core::fmt::Debug>(actual: T, expected: T) -> Check<()> {
     if actual == expected {
@@ -27,7 +34,10 @@ fn compare<T: Copy + PartialEq + core::fmt::Debug>(actual: T, expected: T) -> Ch
     }
 }
 
-struct Recording<'a>(Lines<'a>);
+struct Recording<'a> {
+    events: Lines<'a>,
+    reserved: bool,
+}
 
 struct Exchange {
     status: u32,
@@ -44,12 +54,27 @@ fn word(data: &[u8], offset: usize) -> Check<u32> {
 
 impl Recording<'_> {
     fn packet(&mut self, direction: &str) -> Check<Vec<u8>> {
-        let line = self
-            .0
-            .find(|line| direction.starts_with("discovery") || !line.starts_with("discovery "))
-            .ok_or("missing packet")?;
-        let (label, hex) = line.rsplit_once(' ').ok_or("missing payload")?;
-        compare(label, direction)?;
+        loop {
+            let line = self.events.next().ok_or("missing packet")?;
+            let (label, hex) = line.rsplit_once(' ').ok_or("missing payload")?;
+            let bytes = Self::bytes(hex)?;
+            if label == direction {
+                return Ok(bytes);
+            }
+            match label {
+                "discovery >" if self.reserved => {
+                    compare(bytes.as_slice(), HOST.probe(true).as_slice())?;
+                }
+                "discovery <" if self.reserved => {
+                    compare(bytes.len(), 12)?;
+                    compare(bytes.get(..6), Some(b"VENS\x80\x01".as_slice()))?;
+                }
+                _ => return Err(format!("expected {direction}, got {label}")),
+            }
+        }
+    }
+
+    fn bytes(hex: &str) -> Check<Vec<u8>> {
         let (pairs, tail) = hex.as_bytes().as_chunks::<2>();
         if !tail.is_empty() {
             return Err("incomplete hex pair".into());
@@ -63,13 +88,13 @@ impl Recording<'_> {
             .collect()
     }
 
-    fn frame(&mut self, direction: &str, length: usize, operation: u32) -> Check<()> {
+    fn accepted(&mut self, direction: &str, length: usize) -> Check<()> {
         let bytes = self.packet(direction)?;
         compare(bytes.len(), length)?;
         compare(usize::try_from(word(&bytes, 0)?), Ok(length))?;
         compare(bytes.get(4..8), Some(b"VENS".as_slice()))?;
-        compare(word(&bytes, 8)?, operation)?;
-        if length == 16 {
+        compare(word(&bytes, 8)?, 0)?;
+        if length == 16 && !self.reserved {
             compare(word(&bytes, 12)?, 0)?;
         }
         Ok(())
@@ -77,6 +102,7 @@ impl Recording<'_> {
 
     fn command(&mut self, expected: Operation) -> Check<Exchange> {
         let request = self.packet("command >")?;
+        compare(HOST.sent_command(&request), true)?;
         let payload = if word(&request, 40)? == 0 {
             Vec::new()
         } else {
@@ -108,7 +134,7 @@ impl Recording<'_> {
         Ok(exchange)
     }
 
-    fn paper(&mut self, expected: Feed) -> Check<()> {
+    fn paper(&mut self, expected: Feed) -> Check<[u8; 8]> {
         let status = self.good(Operation::Status)?;
         let [_, _, feed, chute, ..] = status.data.as_slice() else {
             return Err("missing sensors".into());
@@ -117,7 +143,12 @@ impl Recording<'_> {
             unique(preflight(status.data.len(), *feed, *chute)),
             Ok(expected),
         )?;
-        Ok(())
+        let id = status
+            .data
+            .get(32..40)
+            .and_then(<[u8]>::first_chunk)
+            .ok_or("missing registration")?;
+        Ok(*id)
     }
 
     fn diagnosis(&mut self, expected: Finding) -> Check<()> {
@@ -216,19 +247,40 @@ impl Recording<'_> {
 }
 
 fn recorded_scan(source: &str, sheets: &[(u8, u32)]) -> Check<()> {
-    let mut recording = Recording(source.lines());
-    compare(recording.packet("discovery >")?.len(), 32)?;
-    compare(recording.packet("discovery <")?.len(), 144)?;
-    recording.frame("command <", 16, 0)?;
-    recording.frame("control <", 16, 0)?;
+    let mut recording = Recording {
+        events: source.lines(),
+        reserved: false,
+    };
+    compare(
+        recording.packet("discovery >")?.as_slice(),
+        HOST.probe(false).as_slice(),
+    )?;
+    let scanner = recording.packet("discovery <")?;
+    compare(scanner.len(), 144)?;
+    compare(scanner.get(..4), Some(b"VENS".as_slice()))?;
+    compare(scanner.get(6..8) == Some(&[255, 255]), false)?;
+    compare(word(&scanner, 12)?, 0)?;
+    compare(word(&scanner, 16)?, u32::from_be_bytes([192, 0, 2, 7]))?;
+    compare(word(&scanner, 20)?, 53_218)?;
+    compare(word(&scanner, 24)?, 53_219)?;
+    recording.accepted("command <", 16)?;
+    recording.accepted("control <", 16)?;
     let expected = if sheets.is_empty() {
         Feed::Empty
     } else {
         Feed::Chute
     };
-    recording.paper(expected)?;
-    recording.frame("control >", 128, 0x11)?;
-    recording.frame("control <", 20, 0)?;
+    let registered = recording.paper(expected)?;
+    if registered == [255; 8] {
+        return Err(String::from("no registered host"));
+    }
+    let reserve = HOST.reserve(registered, 55_265, [7, 234, 1, 1, 0, 0, 0]);
+    compare(
+        recording.packet("control >")?.as_slice(),
+        reserve.as_slice(),
+    )?;
+    recording.accepted("control <", 20)?;
+    recording.reserved = true;
     for operation in [Operation::Cancel, Operation::PreRead, Operation::Parameters] {
         recording.good(operation)?;
     }
@@ -253,9 +305,12 @@ fn recorded_scan(source: &str, sheets: &[(u8, u32)]) -> Check<()> {
         let done = recording.command(Operation::End)?;
         compare(unique(end(done.status, 0, false)), Ok(End::Complete))?;
     }
-    recording.frame("control >", 32, 0x12)?;
-    recording.frame("control <", 16, 0)?;
-    compare(recording.0.next(), None)?;
+    compare(
+        recording.packet("control >")?.as_slice(),
+        HOST.release().as_slice(),
+    )?;
+    recording.accepted("control <", 16)?;
+    compare(recording.events.next(), None)?;
     Ok(())
 }
 
@@ -274,6 +329,67 @@ const STACK: &[(u8, u32)] = &[(1, 3648), (2, 3656), (1, 3648)];
 #[test]
 fn the_recorded_stack_retries_read_without_losing_the_next_sheet() {
     assert_eq!(recorded_scan(THREE, STACK), Ok(()));
+}
+
+#[test]
+fn the_station_must_match_the_registered_scan_and_release_normally() {
+    let early = THREE.replacen(
+        "command < 00000010",
+        "discovery < 56454e538001000000000000\ncommand < 00000010",
+        1,
+    );
+    assert_ne!(early, THREE);
+    assert!(recorded_scan(&early, STACK).is_err());
+    for (recorded, changed) in [
+        ("00101e0000000000", "00101e0000000002"),
+        ("c000020c0000d7e1", "c000020c0000d7e0"),
+        (
+            "07ea0101000000000123456789abcdef",
+            "07ea0101000000008123456789abcdef",
+        ),
+        (
+            "07ea0101000000000123456789abcdef",
+            "07ea0101000100000123456789abcdef",
+        ),
+        (
+            "0276656e730100000000000000000000\ncontrol <",
+            "0276656e730100000000000100000000\ncontrol <",
+        ),
+        (
+            "00000001c000020c0276656e7301",
+            "00000001c000020c0276656e7302",
+        ),
+        ("56454e538001000000000000", "56454e538000000000000000"),
+        ("0276656e73010000c000020c", "0276656e73010000c000020d"),
+        ("56454e5300000000c000020c", "56454e5300000001c000020c"),
+        ("c00002070000cfe20000cfe3", "c00002070000cfe30000cfe2"),
+    ] {
+        let altered = THREE.replacen(recorded, changed, 1);
+        assert_ne!(altered, THREE, "{recorded}");
+        assert!(recorded_scan(&altered, STACK).is_err(), "{changed}");
+    }
+}
+
+#[test]
+fn the_previous_reservation_does_not_choose_the_registered_id() {
+    let previous = THREE.replacen("0123456789abcdef4558414d", "fedcba98765432104558414d", 1);
+    assert_ne!(previous, THREE);
+    assert_eq!(recorded_scan(&previous, STACK), Ok(()));
+    let status = THREE.replacen(
+        "0123456789abcdef0000000000000000\ncontrol >",
+        "fedcba98765432100000000000000000\ncontrol >",
+        1,
+    );
+    assert_ne!(status, THREE);
+    assert!(recorded_scan(&status, STACK).is_err());
+    let reserve = status.replacen(
+        "07ea0101000000000123456789abcdef",
+        "07ea010100000000fedcba9876543210",
+        1,
+    );
+    assert_eq!(recorded_scan(&reserve, STACK), Ok(()));
+    let absent = reserve.replace("fedcba9876543210", "ffffffffffffffff");
+    assert!(recorded_scan(&absent, STACK).is_err());
 }
 
 #[test]

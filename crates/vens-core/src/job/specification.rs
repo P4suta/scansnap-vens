@@ -8,6 +8,7 @@ mod proofs;
 #[cfg(test)]
 mod recordings;
 pub(super) mod requests;
+pub(super) mod station;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Violation {

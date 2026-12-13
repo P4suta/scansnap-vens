@@ -513,16 +513,87 @@ fn setup_sequence() {
 }
 
 fn on_wire(awaiting: Awaiting) -> super::specification::requests::Operation {
+    use super::specification::station::Station;
     use crate::{Ipv4Address, MacAddress};
 
     let command = awaiting.command();
+    let station = Station {
+        address: kani::any(),
+        mac: kani::any(),
+    };
     let header = command
-        .request(MacAddress::new(kani::any()), Ipv4Address::new(kani::any()))
+        .request(
+            MacAddress::new(station.mac),
+            Ipv4Address::new(station.address),
+        )
         .encode();
+    assert!(station.sent_command(&header));
     let Some(operation) = super::specification::requests::decode(&header, command.payload()) else {
         panic!("unsupported scan request");
     };
     operation
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn reservation_profile() {
+    use super::specification::station::Station;
+    use crate::{
+        HostId, Ipv4Address, MacAddress, Port,
+        control::{LocalTime, Release, Reserve, ReserveMode, UtcOffset},
+        discovery::Probe,
+    };
+
+    let station = Station {
+        address: kani::any(),
+        mac: kani::any(),
+    };
+    let address = Ipv4Address::new(station.address);
+    let mac = MacAddress::new(station.mac);
+    let keepalive: bool = kani::any();
+    let probe = if keepalive {
+        Probe::keepalive(address, mac)
+    } else {
+        Probe::search(address, mac)
+    };
+    let index: usize = kani::any();
+    kani::assume(index < 32);
+    assert_eq!(probe.encode()[index], station.probe(keepalive)[index]);
+    assert_eq!(Release::new(mac).encode()[index], station.release()[index]);
+    kani::cover!(!keepalive && index == 7, "search type");
+    kani::cover!(keepalive && index == 25, "keepalive interface version");
+    kani::cover!(index == 27, "normal release flag");
+
+    let utc: [u8; 7] = kani::any();
+    let [high, low, month, day, hour, minute, second] = utc;
+    let year = u16::from_be_bytes([high, low]);
+    if let Some(time) = LocalTime::new(year, month, day, hour, minute, second) {
+        let registered: [u8; 8] = kani::any();
+        let port: u16 = kani::any();
+        let reservation = Reserve {
+            mode: ReserveMode::Scan,
+            mac,
+            host: address,
+            trigger_port: Port::new(port),
+            time,
+            host_id: HostId::new(registered),
+            offset: UtcOffset::from_seconds(0),
+        };
+        let byte: usize = kani::any();
+        kani::assume(byte < 128);
+        assert_eq!(
+            reservation.encode()[byte],
+            station.reserve(registered, port, utc)[byte]
+        );
+        kani::cover!(byte == 39 && registered == [0; 8], "normal scan mode");
+        kani::cover!(byte == 51 && port == 55265, "default trigger port");
+        kani::cover!(
+            byte == 103 && year == 2024 && month == 2 && day == 29,
+            "leap day"
+        );
+        kani::cover!(byte == 115 && registered[7] == 255, "last registered byte");
+        kani::cover!(byte == 127 && port == 65535, "reservation padding");
+    }
 }
 
 #[kani::proof]
