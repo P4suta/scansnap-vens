@@ -9,6 +9,23 @@ pub(super) struct Proof {
 }
 
 const PROOFS: &[Proof] = &[
+    Proof::network(
+        "session::registration::registration_status",
+        &[
+            "busy status before reserve",
+            "truncated status before reserve",
+            "extra bytes cannot register a host",
+            "nonempty registration starting with FF",
+            "zero identifier with extended status",
+        ],
+    ),
+    Proof::network(
+        "session::registration::registered_reservation",
+        &[
+            "accepted registration ending with FF",
+            "registration refused by scanner",
+        ],
+    ),
     Proof::core(
         "job::proofs::reservation_profile",
         &[

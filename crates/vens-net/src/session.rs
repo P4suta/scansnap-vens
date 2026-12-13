@@ -1,5 +1,7 @@
 #[cfg(kani)]
 mod proofs;
+#[cfg(kani)]
+mod registration;
 
 use vens_core::{
     HostId, Ipv4Address, MacAddress, Port,
