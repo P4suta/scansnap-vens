@@ -16,6 +16,7 @@ enum Action {
 }
 
 #[derive(Clone, Default)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 struct Model {
     first: Option<u8>,
     second: Option<u8>,

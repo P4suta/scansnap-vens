@@ -66,3 +66,51 @@ fn transfer_order() {
     );
     kani::cover!(!run.duplex && run.fed >= 2, "simplex feed");
 }
+
+// Any aligned state after the first three operations can enter the second segment.
+#[kani::proof]
+#[kani::unwind(17)]
+fn transfer_continuation() {
+    let Some(mut run) = Run::reserved(kani::any()) else {
+        panic!("missing job");
+    };
+    run.model = kani::any();
+    run.fed = kani::any();
+    let Activity::Busy(job) = &mut run.bridge.activity else {
+        panic!("missing reservation");
+    };
+    let model = &run.model;
+    job.phase = Phase::Scanning {
+        waiter: model.waiting.then_some(()),
+    };
+    job.delivered = model.completed;
+    job.lost = kani::any();
+    job.transfer = match (model.writing, model.assigned) {
+        (true, _) => Transfer::Writing,
+        (false, Some(page)) => Transfer::Retry(page),
+        (false, None) => Transfer::Idle,
+    };
+    job.pages.head = usize::from(kani::any::<bool>());
+    job.pages.slots = if job.pages.head == 0 {
+        [model.first, model.second]
+    } else {
+        [model.second, model.first]
+    };
+    job.pages.len = usize::from(model.first.is_some()) + usize::from(model.second.is_some());
+    kani::assume(aligned(&run) && run.fed <= 3 && run.model.completed <= 1);
+    let failed_first = run.fed == 1
+        && !run.model.writing
+        && run.model.assigned == Some(1)
+        && run.model.first.is_none()
+        && run.model.completed == 0;
+    let run = three_actions(run);
+    kani::cover!(
+        failed_first
+            && run.model.writing
+            && run.model.assigned == Some(1)
+            && run.model.first == Some(2),
+        "retry with queued successor"
+    );
+    kani::cover!(run.model.completed == 2, "two successful writes");
+    kani::cover!(run.model.pending() == 3, "in flight with full queue");
+}
