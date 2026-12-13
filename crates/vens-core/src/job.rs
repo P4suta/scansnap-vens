@@ -1,5 +1,7 @@
 #[cfg(kani)]
 mod proofs;
+#[cfg(kani)]
+mod refinement;
 #[cfg(any(test, kani))]
 mod specification;
 

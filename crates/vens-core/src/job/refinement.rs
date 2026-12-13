@@ -1,0 +1,422 @@
+use super::{
+    Awaiting, Job, JobError, Phase, ScsiStatus, Side, Stage, Step,
+    proofs::{failed, read},
+};
+
+// Every edge within an image transfer decreases a natural number.
+// A stored fragment can only await its final diagnosis, so it ranks below every other read.
+fn rank(job: Job) -> u64 {
+    let (reading, serial, remaining, command) = match job.phase {
+        Phase::Read { sequence, .. } => (1, !sequence.byte(), !job.no_data, 1),
+        Phase::SenseAfterRead {
+            read: super::ImageRead::Empty(sequence),
+            ..
+        } => (1, !sequence.byte(), !job.no_data, 0),
+        Phase::SenseAfterRead {
+            read: super::ImageRead::Stored,
+            ..
+        } => (0, 0, 0, 0),
+        _ => panic!("rank outside a side"),
+    };
+    u64::from_be_bytes([0, 0, 0, reading, serial, remaining, command, !job.busy])
+}
+
+fn progress(before: Job, step: Step<'_>) {
+    let job = match step {
+        Step::Execute(next) => next.job,
+        Step::Pause(retry) => {
+            let Step::Execute(next) = retry.resumed() else {
+                panic!("retry must resume");
+            };
+            next.job
+        }
+        _ => panic!("unexpected read continuation"),
+    };
+    assert_eq!(
+        (job.sheet, job.sheets, job.stage),
+        (before.sheet, before.sheets, Stage::Running)
+    );
+    match job.phase {
+        Phase::Read { .. } | Phase::SenseAfterRead { .. } => assert!(rank(job) < rank(before)),
+        Phase::PixelSize { .. } | Phase::EndJob { .. } => {}
+        _ => panic!("unexpected exit from a side"),
+    }
+}
+
+pub(super) fn wire_status(status: u32, length: usize) -> ScsiStatus {
+    let mut frame = [0; 40];
+    let Ok(size) = u32::try_from(length) else {
+        panic!("oversize transport length");
+    };
+    frame[0..4].copy_from_slice(&(40 + size).to_be_bytes());
+    frame[4..8].copy_from_slice(b"VENS");
+    frame[12..16].copy_from_slice(&status.to_be_bytes());
+    let Ok(header) = crate::command::ReplyHeader::decode(&frame) else {
+        panic!("valid transport header rejected");
+    };
+    assert_eq!(usize::try_from(header.payload_length()), Ok(length));
+    header.status()
+}
+
+#[kani::proof]
+#[kani::unwind(13)]
+fn image_identifiers() {
+    use super::{
+        ChunkError, ImageRead, Pause,
+        specification::{self, Position, Read, Reply, unique},
+    };
+    extern crate alloc;
+
+    let at: Position = kani::any();
+    let side = if at.back { Side::Back } else { Side::Front };
+    let (sheet, serial) = crate::scan::counters(at.sheets, at.sequence);
+    let request = Awaiting {
+        job: Job {
+            stage: Stage::Running,
+            phase: Phase::Read {
+                side,
+                sequence: serial,
+            },
+            sheet,
+            sheets: at.sheets,
+            no_data: kani::any(),
+            busy: kani::any(),
+        },
+    };
+    let wire: Reply = kani::any();
+    let length = wire.length;
+    kani::assume(length <= 0x0030_0040);
+    let mut reply = alloc::vec![0u8; length.max(3)];
+    reply[0] = wire.page;
+    reply[1] = wire.sequence;
+    reply[2] = kani::any();
+
+    let Ok(rule) = unique(specification::read(at, wire, request.job.busy)) else {
+        panic!("invalid READ specification");
+    };
+    let page = at.page();
+    let sequence = at.sequence;
+    let command = request.command();
+    assert_eq!(command.cdb().bytes()[10..12], [page, sequence]);
+    let status = wire_status(wire.status, length);
+    let check = wire.status == 2;
+    let step = request.replied(status, &reply[..length]);
+    let store = length > 2 && matches!(rule, Read::Advance | Read::SequenceLimit | Read::Ask);
+    assert_eq!(matches!(step, Step::Store(_)), store);
+    let next = if let Step::Store(chunk) = step {
+        assert_eq!(chunk.data().len(), length - 2);
+        assert_eq!(chunk.data().as_ptr(), reply[2..].as_ptr());
+        assert_eq!(chunk.job.no_data, 0);
+        assert_eq!(chunk.job.busy, 0);
+        assert_eq!((chunk.sheet_number(), chunk.side()), (at.sheets, side));
+        chunk.stored()
+    } else {
+        step
+    };
+    progress(request.job, next);
+    match rule {
+        Read::Wait => {
+            let Step::Pause(pause) = next else {
+                panic!("missing busy retry");
+            };
+            assert_eq!(pause.pause(), Pause::Busy);
+            assert_eq!(
+                pause.job,
+                Job {
+                    busy: request.job.busy + 1,
+                    ..request.job
+                }
+            );
+            assert!(matches!(pause.resumed(), Step::Execute(retry) if retry.command() == command));
+        }
+        Read::BusyLimit => failed(next, JobError::RetriesExhausted(Pause::Busy)),
+        Read::Refused => failed(
+            next,
+            JobError::Refused {
+                status: wire.status,
+            },
+        ),
+        Read::Short => rejected(
+            next,
+            ChunkError::Truncated {
+                expected: 2,
+                actual: length,
+            },
+        ),
+        Read::WrongPage => rejected(
+            next,
+            ChunkError::PageMismatch {
+                expected: page,
+                actual: wire.page,
+            },
+        ),
+        Read::WrongSequence => rejected(
+            next,
+            ChunkError::SequenceMismatch {
+                expected: sequence,
+                actual: wire.sequence,
+            },
+        ),
+        Read::SequenceLimit => failed(next, JobError::SequenceExhausted),
+        Read::Advance | Read::Ask => {
+            let Step::Execute(awaiting) = next else {
+                panic!("missing continuation");
+            };
+            let phase = if rule == Read::Advance {
+                Phase::Read {
+                    side,
+                    sequence: crate::scan::counters(at.sheets, sequence + 1).1,
+                }
+            } else {
+                Phase::SenseAfterRead {
+                    side,
+                    read: if store {
+                        ImageRead::Stored
+                    } else {
+                        ImageRead::Empty(serial)
+                    },
+                }
+            };
+            assert_eq!(
+                awaiting.job,
+                Job {
+                    phase,
+                    busy: 0,
+                    no_data: if store { 0 } else { request.job.no_data },
+                    ..request.job
+                }
+            );
+        }
+    }
+    kani::cover!(rule == Read::Wait && length == 34, "busy payload skipped");
+    kani::cover!(
+        rule == Read::BusyLimit && length > 2,
+        "busy limit before storage"
+    );
+    kani::cover!(
+        rule == Read::Refused && length > 2,
+        "unknown status before storage"
+    );
+    kani::cover!(check && length == 0, "empty check condition");
+    kani::cover!(check && length == 3 && reply[0] != page, "wrong final page");
+    kani::cover!(rule == Read::WrongSequence && length == 2, "wrong sequence");
+    kani::cover!(
+        check && sequence == 255 && matches!(step, Step::Store(_)),
+        "final chunk"
+    );
+    kani::cover!(!check && matches!(step, Step::Store(_)), "ordinary chunk");
+    kani::cover!(
+        length == 0x0030_0040 && matches!(step, Step::Store(_)),
+        "full image buffer"
+    );
+}
+
+fn rejected(step: Step<'_>, expected: super::ChunkError) {
+    failed(step, JobError::Chunk(expected));
+}
+
+pub(super) fn finding(
+    decoded: Result<super::Condition, super::SenseError>,
+) -> super::specification::Finding {
+    use super::{Condition, specification::Finding};
+    match decoded {
+        Err(_) => Finding::Invalid,
+        Ok(Condition::EndOfSide) => Finding::Boundary,
+        Ok(Condition::NoPaper) => Finding::Empty,
+        Ok(Condition::NoDataYet) => Finding::Pending,
+        Ok(_) => Finding::Fault,
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn sense_interpretation() {
+    use super::specification::{self, Finding, Sense, unique};
+    let bytes: [u8; 19] = kani::any();
+    let size: usize = kani::any();
+    kani::assume(size <= bytes.len());
+    let observation = Sense {
+        length: size,
+        response: bytes[0],
+        additional: bytes[7],
+        flags: bytes[2],
+        code: bytes[12],
+        qualifier: bytes[13],
+    };
+    let Ok(expected) = unique(specification::diagnose(observation)) else {
+        panic!("invalid sense specification");
+    };
+    let actual = finding(super::sense::decode(&bytes[..size]));
+    assert_eq!(actual, expected);
+    kani::cover!(actual == Finding::Boundary, "end classification");
+    kani::cover!(actual == Finding::Empty, "exhaustion classification");
+    kani::cover!(actual == Finding::Pending, "temporary classification");
+    kani::cover!(
+        actual == Finding::Fault && bytes[13] == 7,
+        "multi-feed indication"
+    );
+    kani::cover!(
+        actual == Finding::Invalid && size >= 14,
+        "malformed sense framing"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn sense_refusal() {
+    use super::{ImageRead, Pause};
+    let mut sense = read();
+    let Phase::Read { side, sequence } = sense.job.phase else {
+        panic!("missing read");
+    };
+    let stored = kani::any();
+    sense.job.phase = Phase::SenseAfterRead {
+        side,
+        read: if stored {
+            ImageRead::Stored
+        } else {
+            ImageRead::Empty(sequence)
+        },
+    };
+    sense.job.busy = kani::any();
+    sense.job.no_data = kani::any();
+    let bytes: [u8; 19] = kani::any();
+    let size: usize = kani::any();
+    kani::assume(size <= bytes.len());
+    let data = &bytes[..size];
+    let status = kani::any();
+    kani::assume(status != 0);
+    let next = sense.replied(wire_status(status, size), data);
+    progress(sense.job, next);
+    match status {
+        2 => {
+            failed(next, JobError::SenseUnavailable);
+            kani::cover!(stored, "recursive sense refused");
+        }
+        8 if sense.job.busy < 100 => {
+            let Step::Pause(pause) = next else {
+                panic!("missing busy retry");
+            };
+            assert_eq!(pause.pause(), Pause::Busy);
+            assert_eq!(
+                pause.job,
+                Job {
+                    busy: sense.job.busy + 1,
+                    ..sense.job
+                }
+            );
+            kani::cover!(
+                stored && sense.job.busy == 99,
+                "last busy retry after final data"
+            );
+        }
+        8 => {
+            failed(next, JobError::RetriesExhausted(Pause::Busy));
+            kani::cover!(sense.job.busy == 100, "busy sense exhausted");
+        }
+        _ => {
+            failed(next, JobError::Refused { status });
+            kani::cover!(size == 18, "refusal despite diagnostic bytes");
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn read_sense() {
+    use super::{
+        Pause,
+        specification::{self, Finding, Origin, Recovery, unique},
+    };
+
+    let mut request = read();
+    request.job.no_data = kani::any();
+    let Phase::Read { side, sequence } = request.job.phase else {
+        panic!("missing read");
+    };
+    // The identifier proof establishes the two possible inputs to the sense command.
+    let stored: bool = kani::any();
+    let read = if stored {
+        super::ImageRead::Stored
+    } else {
+        super::ImageRead::Empty(sequence)
+    };
+    let sense = Awaiting {
+        job: Job {
+            phase: Phase::SenseAfterRead { side, read },
+            busy: kani::any(),
+            ..request.job
+        },
+    };
+    assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
+    let bytes: [u8; 19] = kani::any();
+    let size: usize = kani::any();
+    kani::assume(size <= bytes.len());
+    let data = &bytes[..size];
+    let next = sense.replied(ScsiStatus::Good, data);
+    progress(sense.job, next);
+    let origin = Origin::Image {
+        back: side == Side::Back,
+        sequence: sequence.byte(),
+        stored,
+    };
+    let decoded = super::sense::decode(data);
+    let finding = finding(decoded);
+    let Ok(rule) = unique(specification::recover(origin, finding, request.job.no_data)) else {
+        panic!("invalid recovery specification");
+    };
+    match rule {
+        Recovery::Dimensions => {
+            let Step::Execute(dimensions) = next else {
+                panic!("missing dimensions");
+            };
+            assert_eq!(dimensions.job.phase, Phase::PixelSize { side });
+            assert_eq!((dimensions.job.no_data, dimensions.job.busy), (0, 0));
+            kani::cover!(stored, "last bytes before dimensions");
+        }
+        Recovery::EndStack => {
+            assert!(
+                matches!(next, Step::Execute(end) if end.job.phase == Phase::EndJob { outcome: Ok(()) })
+            );
+            kani::cover!(request.job.no_data > 0, "paper exhausted after waiting");
+        }
+        Recovery::Retry => {
+            let Step::Pause(retry) = next else {
+                panic!("missing no-data retry");
+            };
+            assert_eq!(retry.pause(), Pause::NoDataYet);
+            assert_eq!(
+                retry.job,
+                Job {
+                    no_data: request.job.no_data + 1,
+                    ..request.job
+                }
+            );
+            assert!(matches!(retry.resumed(), Step::Execute(read) if read.job == retry.job));
+            kani::cover!(
+                request.job.no_data == 99 && sense.job.busy == 99,
+                "alternating retry limits"
+            );
+        }
+        Recovery::DataLimit => failed(next, JobError::RetriesExhausted(Pause::NoDataYet)),
+        Recovery::Abort => {
+            failed(
+                next,
+                decoded.map_or_else(JobError::Sense, JobError::Condition),
+            );
+            kani::cover!(
+                stored && finding == Finding::Pending,
+                "data contradicts wait"
+            );
+            kani::cover!(
+                stored && side == Side::Front && sequence.byte() == 0 && finding == Finding::Empty,
+                "data contradicts empty feeder"
+            );
+            kani::cover!(
+                !stored && side == Side::Back && finding == Finding::Empty,
+                "missing back"
+            );
+            kani::cover!(size == 13, "short sense after read");
+        }
+    }
+}

@@ -1,6 +1,6 @@
 use super::{Awaiting, Job, JobError, Phase, ScsiStatus, Side, Stage, Step};
 
-fn read() -> Awaiting {
+pub(super) fn read() -> Awaiting {
     let side = if kani::any() { Side::Front } else { Side::Back };
     Awaiting {
         job: Job {
@@ -54,102 +54,7 @@ fn sequence_exhaustion() {
     kani::cover!(current == 255, "sequence exhausted");
 }
 
-#[kani::proof]
-#[kani::unwind(4)]
-fn image_identifiers() {
-    use super::ChunkError;
-
-    let mut request = read();
-    request.job.no_data = kani::any();
-    request.job.busy = kani::any();
-    let command = request.command();
-    let page = command.cdb().bytes()[10];
-    let sequence = command.cdb().bytes()[11];
-    let check = kani::any();
-    let status = if check {
-        ScsiStatus::CheckCondition
-    } else {
-        ScsiStatus::Good
-    };
-    extern crate alloc;
-    let length: usize = kani::any();
-    kani::assume(length <= 0x0030_0040);
-    let mut reply = alloc::vec![0u8; length.max(3)];
-    reply[0] = kani::any();
-    reply[1] = kani::any();
-    reply[2] = kani::any();
-    let step = request.replied(status, &reply[..length]);
-
-    if length == 0 && check {
-        assert!(
-            matches!(step, Step::Execute(next) if matches!(next.job.phase,
-            Phase::SenseAfterRead { read: super::ImageRead::Empty(_), .. }))
-        );
-    } else if length < 2 {
-        rejected(
-            step,
-            ChunkError::Truncated {
-                expected: 2,
-                actual: length,
-            },
-        );
-    } else if reply[0] != page {
-        rejected(
-            step,
-            ChunkError::PageMismatch {
-                expected: page,
-                actual: reply[0],
-            },
-        );
-    } else if reply[1] != sequence {
-        rejected(
-            step,
-            ChunkError::SequenceMismatch {
-                expected: sequence,
-                actual: reply[1],
-            },
-        );
-    } else if length == 2 {
-        assert!(matches!(step, Step::Execute(_)));
-    } else {
-        let Step::Store(chunk) = step else {
-            panic!("missing matching image");
-        };
-        assert_eq!(chunk.data().len(), length - 2);
-        assert_eq!(chunk.data().as_ptr(), reply[2..].as_ptr());
-        assert_eq!(chunk.job.no_data, 0);
-        assert_eq!(chunk.job.busy, 0);
-        assert_eq!(chunk.sheet_number(), request.job.sheets);
-        assert!(matches!(request.job.phase, Phase::Read { side, .. } if chunk.side() == side));
-        if check {
-            assert!(
-                matches!(chunk.stored(), Step::Execute(next) if matches!(next.job.phase,
-                Phase::SenseAfterRead { read: super::ImageRead::Stored, .. }))
-            );
-        }
-    }
-    kani::cover!(check && length == 0, "empty check condition");
-    kani::cover!(check && length == 3 && reply[0] != page, "wrong final page");
-    kani::cover!(
-        !check && length == 2 && reply[0] == page && reply[1] != sequence,
-        "wrong sequence"
-    );
-    kani::cover!(
-        check && sequence == 255 && matches!(step, Step::Store(_)),
-        "final chunk"
-    );
-    kani::cover!(!check && matches!(step, Step::Store(_)), "ordinary chunk");
-    kani::cover!(
-        length == 0x0030_0040 && matches!(step, Step::Store(_)),
-        "full image buffer"
-    );
-}
-
-fn rejected(step: Step<'_>, expected: super::ChunkError) {
-    failed(step, JobError::Chunk(expected));
-}
-
-fn failed(step: Step<'_>, expected: JobError) {
+pub(super) fn failed(step: Step<'_>, expected: JobError) {
     assert!(matches!(
         step,
         Step::Execute(end) if end.job.phase == Phase::EndJob { outcome: Err(expected) }
@@ -344,85 +249,10 @@ fn page_dimensions() {
 }
 
 #[kani::proof]
-#[kani::unwind(4)]
-fn read_sense() {
-    use super::{Condition, Pause};
-
-    let mut request = read();
-    request.job.no_data = kani::any();
-    let Phase::Read { side, sequence } = request.job.phase else {
-        panic!("missing read");
-    };
-    let image = [request.job.sheet.page(side), sequence.byte(), kani::any()];
-    let length: usize = kani::any();
-    kani::assume(matches!(length, 0 | 2 | 3));
-    let reply = request.replied(ScsiStatus::CheckCondition, &image[..length]);
-    let Step::Execute(sense) = (match reply {
-        Step::Store(chunk) => chunk.stored(),
-        step => step,
-    }) else {
-        panic!("missing sense command");
-    };
-    assert!(
-        matches!(sense.job.phase, Phase::SenseAfterRead { side: actual, .. } if actual == side)
-    );
-
-    let bytes: [u8; 18] = kani::any();
-    let size: usize = kani::any();
-    kani::assume(size <= bytes.len());
-    let data = &bytes[..size];
-    let next = sense.replied(ScsiStatus::Good, data);
-    let empty = length != 3;
-    let first = side == Side::Front && sequence.byte() == 0;
-    match super::sense::decode(data) {
-        Ok(Condition::EndOfSide) => {
-            let Step::Execute(dimensions) = next else {
-                panic!("missing dimensions");
-            };
-            assert_eq!(dimensions.job.phase, Phase::PixelSize { side });
-            assert_eq!(dimensions.job.no_data, 0);
-            kani::cover!(!empty, "last bytes before dimensions");
-        }
-        Ok(Condition::NoPaper) if empty && first => {
-            assert!(
-                matches!(next, Step::Execute(end) if end.job.phase == Phase::EndJob { outcome: Ok(()) })
-            );
-            kani::cover!(length == 2, "paper exhausted after prefix");
-        }
-        Ok(Condition::NoDataYet) if empty => {
-            if request.job.no_data < 100 {
-                assert!(
-                    matches!(next, Step::Pause(retry) if retry.pause() == Pause::NoDataYet && retry.job.phase == request.job.phase)
-                );
-            } else {
-                failed(next, JobError::RetriesExhausted(Pause::NoDataYet));
-            }
-        }
-        Ok(condition) => {
-            failed(next, JobError::Condition(condition));
-            kani::cover!(
-                !empty && condition == Condition::NoDataYet,
-                "data contradicts wait"
-            );
-            kani::cover!(
-                !empty && first && condition == Condition::NoPaper,
-                "data contradicts empty feeder"
-            );
-            kani::cover!(
-                empty && side == Side::Back && condition == Condition::NoPaper,
-                "missing back"
-            );
-        }
-        Err(error) => {
-            failed(next, JobError::Sense(error));
-            kani::cover!(size == 13, "short sense after read");
-        }
-    }
-}
-
-#[kani::proof]
 #[kani::unwind(7)]
 fn job_cleanup() {
+    use super::specification::End;
+
     let mut request = read();
     request.job.phase = Phase::NextSheet;
     let first: u32 = kani::any();
@@ -442,74 +272,90 @@ fn job_cleanup() {
         panic!("missing job cleanup");
     };
     assert!(matches!(end.job.phase, Phase::EndJob { .. }));
-    end.job.busy = 100;
-
+    let busy: u8 = kani::any();
+    end.job.busy = busy;
     let last: u32 = kani::any();
-    let (status, cleanup) = match kani::any::<u8>() {
-        0 => (ScsiStatus::Good, None),
-        1 => (
-            ScsiStatus::CheckCondition,
-            Some(JobError::Condition(super::Condition::PaperJam)),
-        ),
-        2 => (
-            ScsiStatus::Busy,
-            Some(JobError::RetriesExhausted(super::Pause::Busy)),
-        ),
-        _ => (
-            ScsiStatus::Unrecognized(last),
-            Some(JobError::Refused { status: last }),
-        ),
+    let Ok(rule) = super::specification::unique(super::specification::end(last, busy, failed_scan))
+    else {
+        panic!("invalid end specification");
     };
-    let result = end.replied(status, &[]);
-    let result = if status == ScsiStatus::CheckCondition {
-        let Step::Execute(sense) = result else {
-            panic!("missing end command diagnosis");
-        };
-        assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
-        assert_eq!(sense.job.busy, 0);
-        sense.replied(
-            ScsiStatus::Good,
-            &[0xf0, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 1],
-        )
-    } else {
-        result
-    };
-    if failed_scan {
-        assert_eq!(result, Step::Failed(JobError::Refused { status: first }));
-    } else if let Some(error) = cleanup {
-        assert_eq!(result, Step::Failed(error));
-    } else {
-        assert_eq!(
-            result,
-            Step::Done(super::Summary {
-                sheets: request.job.sheets
-            })
-        );
+    let result = end.replied(super::refinement::wire_status(last, 0), &[]);
+    let prior = JobError::Refused { status: first };
+    match rule {
+        End::Wait => {
+            let Step::Pause(retry) = result else {
+                panic!("missing end retry");
+            };
+            assert_eq!(retry.pause(), super::Pause::Busy);
+            assert_eq!(
+                retry.job,
+                Job {
+                    busy: busy + 1,
+                    ..end.job
+                }
+            );
+            assert!(matches!(retry.resumed(), Step::Execute(resume) if resume.job == retry.job));
+            kani::cover!(
+                failed_scan && busy == 99,
+                "retry cleanup without losing failure"
+            );
+        }
+        End::Ask => {
+            let Step::Execute(sense) = result else {
+                panic!("missing end command diagnosis");
+            };
+            assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
+            let outcome = if failed_scan { Err(prior) } else { Ok(()) };
+            assert_eq!(
+                sense.job,
+                Job {
+                    phase: Phase::SenseAfterEnd { outcome },
+                    busy: 0,
+                    ..end.job
+                }
+            );
+            let refusal = sense.replied(
+                ScsiStatus::Good,
+                &[0xf0, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 1],
+            );
+            assert_eq!(
+                refusal,
+                Step::Failed(
+                    outcome
+                        .err()
+                        .unwrap_or(JobError::Condition(super::Condition::PaperJam))
+                )
+            );
+            kani::cover!(!failed_scan, "end command requires diagnosis");
+            kani::cover!(failed_scan, "first error survives end diagnosis");
+        }
+        End::Complete => {
+            assert_eq!(
+                result,
+                Step::Done(super::Summary {
+                    sheets: request.job.sheets
+                })
+            );
+            kani::cover!(request.job.sheets == u32::MAX, "completed count");
+        }
+        End::Preserve => {
+            assert_eq!(result, Step::Failed(prior));
+            kani::cover!(
+                first != last && !matches!(last, 0 | 2 | 8),
+                "first error survives refusal"
+            );
+            kani::cover!(last == 8 && busy == 100, "first error survives busy limit");
+        }
+        End::Fail => {
+            let error = if last == 8 {
+                JobError::RetriesExhausted(super::Pause::Busy)
+            } else {
+                JobError::Refused { status: last }
+            };
+            assert_eq!(result, Step::Failed(error));
+            kani::cover!(last == 8 && busy == 100, "cleanup failure");
+        }
     }
-    kani::cover!(
-        !failed_scan && status == ScsiStatus::CheckCondition,
-        "end command requires diagnosis"
-    );
-    kani::cover!(
-        failed_scan && status == ScsiStatus::CheckCondition,
-        "first error survives end diagnosis"
-    );
-    kani::cover!(
-        failed_scan && first != last && matches!(status, ScsiStatus::Unrecognized(_)),
-        "first error survives refusal"
-    );
-    kani::cover!(
-        failed_scan && status == ScsiStatus::Busy,
-        "first error survives busy limit"
-    );
-    kani::cover!(
-        !failed_scan && matches!(result, Step::Failed(_)),
-        "cleanup failure"
-    );
-    kani::cover!(
-        !failed_scan && matches!(result, Step::Done(_)),
-        "completed count"
-    );
 }
 
 #[kani::proof]
@@ -649,9 +495,12 @@ fn setup_boundary() {
 }
 
 #[kani::proof]
-#[kani::unwind(4)]
+#[kani::unwind(7)]
 fn sheet_end() {
-    use super::{Condition, Summary};
+    use super::{
+        Condition, Summary,
+        specification::{Origin, Recovery, recover, unique},
+    };
 
     let mut request = read();
     request.job.phase = Phase::NextSheet;
@@ -675,12 +524,16 @@ fn sheet_end() {
         panic!("missing cleanup")
     };
     let result = end.replied(ScsiStatus::Good, &[]);
+    let finding = super::refinement::finding(super::sense::decode(&data));
+    let choice = unique(recover(Origin::Feed, finding, 0));
     if qualifier == 3 {
+        assert_eq!(choice, Ok(Recovery::EndStack));
         assert_eq!(outcome, Ok(()));
         assert_eq!(result, Step::Done(Summary { sheets }));
         kani::cover!(sheets == 0, "no sheets fed");
         kani::cover!(sheets == u32::MAX, "full count at end of stack");
     } else {
+        assert_eq!(choice, Ok(Recovery::Abort));
         let Err(JobError::Condition(condition)) = outcome else {
             panic!("missing feeder failure")
         };
@@ -693,6 +546,43 @@ fn sheet_end() {
             "double feed after completed sheets"
         );
     }
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn exhaustion_after_prefix() {
+    let mut request = read();
+    let sheets = request.job.sheets;
+    request.job.phase = Phase::Read {
+        side: Side::Front,
+        sequence: super::Sequence::FIRST,
+    };
+    request.job.no_data = kani::any();
+    let id = [request.job.sheet.page(Side::Front), 0];
+    let Step::Execute(sense) = request.replied(ScsiStatus::CheckCondition, &id) else {
+        panic!("missing sense after prefix");
+    };
+    assert_eq!(
+        sense.job.phase,
+        Phase::SenseAfterRead {
+            side: Side::Front,
+            read: super::ImageRead::Empty(super::Sequence::FIRST),
+        }
+    );
+    let data = [0xf0, 0, 3, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0x80, 3, 0, 0, 0, 0];
+    let Step::Execute(end) = sense.replied(ScsiStatus::Good, &data) else {
+        panic!("missing end after exhaustion");
+    };
+    assert_eq!(end.job.phase, Phase::EndJob { outcome: Ok(()) });
+    assert_eq!(end.job.sheets, sheets);
+    kani::cover!(
+        sheets > 0 && request.job.no_data == 0,
+        "paper exhausted after prefix"
+    );
+    kani::cover!(
+        request.job.no_data == 100,
+        "empty feed after last data retry"
+    );
 }
 
 #[kani::proof]

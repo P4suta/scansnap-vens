@@ -65,8 +65,11 @@ const PROOFS: &[Proof] = &[
         &["first chunk", "last increment", "sequence exhausted"],
     ),
     Proof::core(
-        "job::proofs::image_identifiers",
+        "job::refinement::image_identifiers",
         &[
+            "busy payload skipped",
+            "busy limit before storage",
+            "unknown status before storage",
             "empty check condition",
             "wrong final page",
             "wrong sequence",
@@ -99,10 +102,30 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::core(
-        "job::proofs::read_sense",
+        "job::refinement::sense_interpretation",
         &[
+            "end classification",
+            "exhaustion classification",
+            "temporary classification",
+            "multi-feed indication",
+            "malformed sense framing",
+        ],
+    ),
+    Proof::core(
+        "job::refinement::sense_refusal",
+        &[
+            "last busy retry after final data",
+            "recursive sense refused",
+            "busy sense exhausted",
+            "refusal despite diagnostic bytes",
+        ],
+    ),
+    Proof::core(
+        "job::refinement::read_sense",
+        &[
+            "alternating retry limits",
             "last bytes before dimensions",
-            "paper exhausted after prefix",
+            "paper exhausted after waiting",
             "data contradicts wait",
             "data contradicts empty feeder",
             "missing back",
@@ -134,6 +157,7 @@ const PROOFS: &[Proof] = &[
     Proof::core(
         "job::proofs::job_cleanup",
         &[
+            "retry cleanup without losing failure",
             "end command requires diagnosis",
             "first error survives end diagnosis",
             "first error survives refusal",
@@ -393,6 +417,13 @@ const PROOFS: &[Proof] = &[
             "command and release disconnected",
             "sink failure with refused release",
             "job refusal with release",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::exhaustion_after_prefix",
+        &[
+            "paper exhausted after prefix",
+            "empty feed after last data retry",
         ],
     ),
     Proof::core(

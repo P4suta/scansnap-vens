@@ -112,6 +112,11 @@ impl SheetIndex {
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Sequence(u8);
 
+#[cfg(kani)]
+pub(crate) const fn counters(sheets: u32, sequence: u8) -> (SheetIndex, Sequence) {
+    (SheetIndex(sheets.to_le_bytes()[0]), Sequence(sequence))
+}
+
 impl Sequence {
     pub const FIRST: Self = Self(0);
 
