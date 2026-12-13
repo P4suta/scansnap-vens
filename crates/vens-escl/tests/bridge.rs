@@ -835,6 +835,7 @@ fn a_fault_in_flight_can_complete_after_its_read_deadline() {
                 observation
             })
         );
+        assert_eq!(status_of(&writing, deadline), IDLE);
         let (expired, late) = writing.handle(next, Moment::from_millis(deadline));
         assert_eq!(
             late.into_iter().collect::<Effects>(),
