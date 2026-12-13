@@ -112,6 +112,28 @@ fn the_button_publishes_one_document_after_a_complete_scan() {
 }
 
 #[test]
+fn a_button_scan_with_no_sheet_reports_the_empty_feed() {
+    let result = (|| {
+        let mut events = vens_emulator::marked_stack()?;
+        let next_sheet = |event: &trace::Event| {
+            event.channel == trace::Channel::Command
+                && event.direction == trace::Direction::Sent
+                && event.bytes.get(48) == Some(&0xE0)
+        };
+        let first = events.iter().position(next_sheet)?;
+        let empty = events.iter().rposition(next_sheet)?;
+        events.drain(first..empty);
+        button_capture(events)
+    })();
+    assert!(result.is_some_and(|(messages, count)| {
+        count == 0
+            && messages
+                .iter()
+                .any(|line| line == "the scanner fed no sheet")
+    }));
+}
+
+#[test]
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
         let output = tempfile::tempdir().ok()?;
