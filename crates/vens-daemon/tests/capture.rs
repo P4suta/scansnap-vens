@@ -34,6 +34,33 @@ fn marked_fixture() -> Option<Vec<trace::Event>> {
     (sides == 6).then_some(events)
 }
 
+fn button_capture(events: Vec<trace::Event>) -> Option<(Vec<String>, usize)> {
+    let mut network = FixtureNetwork::new(events)?;
+    let mut connected = operation::open(&mut network, std::net::Ipv4Addr::BROADCAST).ok()?;
+    let prepared = connected.prepare().ok()?;
+    let reserved = connected.reserve(prepared).ok()?;
+    let folder = tempfile::tempdir().ok()?;
+    let (send, receive) = std::sync::mpsc::channel();
+    vens_daemon::button::save(reserved, folder.path(), &|line| {
+        assert!(send.send(line.to_owned()).is_ok());
+    });
+    Some((
+        receive.try_iter().collect(),
+        std::fs::read_dir(folder.path()).ok()?.count(),
+    ))
+}
+
+#[test]
+fn a_misnumbered_back_leaves_no_partial_button_document() {
+    let result = vens_emulator::repeated_front().and_then(button_capture);
+    assert!(result.is_some_and(|(messages, count)| {
+        count == 0
+            && messages
+                .iter()
+                .any(|line| line.contains("PageMismatch") && line.contains("release: Ok"))
+    }));
+}
+
 #[test]
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
