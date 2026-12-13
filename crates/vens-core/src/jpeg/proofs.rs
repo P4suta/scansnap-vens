@@ -373,8 +373,8 @@ fn corrected<const N: usize>(mut page: [u8; N]) -> (bool, u16, u16, usize) {
     let height: u16 = kani::any();
     let padded: u16 = kani::any();
     let width: u16 = kani::any();
-    page[7..9].copy_from_slice(&padded.to_be_bytes());
-    page[9..11].copy_from_slice(&width.to_be_bytes());
+    [page[7], page[8]] = padded.to_be_bytes();
+    [page[9], page[10]] = width.to_be_bytes();
     let original = page;
     let valid = height != 0 && height <= padded && width != 0;
     assert_eq!(finish_page(&mut page, height).is_ok(), valid);
@@ -414,7 +414,9 @@ fn paired_height() {
     kani::cover!(valid, "paired components");
 }
 
+// MiniSAT keeps the three-component proof within the memory limit of the verification image.
 #[kani::proof]
+#[kani::solver(minisat)]
 #[kani::unwind(4)]
 fn jpeg_height() {
     let page = [
