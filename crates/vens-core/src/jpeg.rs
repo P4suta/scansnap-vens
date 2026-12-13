@@ -147,7 +147,9 @@ pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
     let header = frame_header(image, MIN_PAGE_LENGTH)?;
     let count = usize::from(header.components(image)?);
     let size = header.size(image)?;
-    if size.width == 0
+    // Section 8.3 specifies baseline coding for the scanner's output.
+    if !matches!(image.get(header.marker..), Some([_, 0xc0, _, _, 8, ..]))
+        || size.width == 0
         || height == 0
         || header.length
             != FRAME_FIELDS_LENGTH.saturating_add(count.saturating_mul(COMPONENT_LENGTH))

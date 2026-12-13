@@ -80,7 +80,6 @@ fn jpeg_height() {
     let mut page: [u8; 40] = kani::any();
     page[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
     kani::assume((0xc0..=0xc2).contains(&page[3]));
-    page[6] = 8;
     page[12..21].copy_from_slice(&[1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
     let size = match page[11] {
         1 => {
@@ -108,7 +107,8 @@ fn jpeg_height() {
     let width = u16::from_be_bytes([page[9], page[10]]);
     let count = u16::from(page[11]);
     let fits = (1..=3).contains(&count) && declared == 8 + 3 * count;
-    let valid = fits && width != 0 && height != 0 && height <= padded;
+    let baseline = page[3] == 0xc0 && page[6] == 8;
+    let valid = baseline && fits && width != 0 && height != 0 && height <= padded;
     let result = finish_page(&mut page[..size], height);
     assert_eq!(result.is_ok(), valid);
     if valid {
@@ -123,15 +123,26 @@ fn jpeg_height() {
     }
     kani::cover!(valid && count == 1 && height == 1, "minimum grayscale page");
     kani::cover!(
+        fits && page[3] == 0xc2 && page[6] == 8 && height == 1 && padded > 0 && width > 0,
+        "progressive scanner output"
+    );
+    kani::cover!(
+        fits && page[3] == 0xc0 && page[6] == 12 && height == 1 && padded > 0 && width > 0,
+        "unsupported sample precision"
+    );
+    kani::cover!(
         valid && count == 3 && height == 65535,
         "maximum color height"
     );
-    kani::cover!(count == 3 && declared == 11, "short component table");
-    kani::cover!(fits && width == 0 && height > 0, "zero width");
+    kani::cover!(
+        baseline && count == 3 && declared == 11,
+        "short component table"
+    );
+    kani::cover!(baseline && fits && width == 0 && height > 0, "zero width");
     kani::cover!(valid && index == size - 1, "padding preserved");
     kani::cover!(valid && height == padded, "no filler lines");
     kani::cover!(
-        fits && width > 0 && padded == 10576 && height == 10577,
+        baseline && fits && width > 0 && padded == 10576 && height == 10577,
         "one line beyond the frame"
     );
 }

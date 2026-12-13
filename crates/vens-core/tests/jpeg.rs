@@ -214,6 +214,17 @@ fn every_frame_marker_requires_room_for_the_first_component() {
 }
 
 #[test]
+fn scanner_output_must_use_eight_bit_baseline_coding() {
+    // Table B.2 of `ITU-T T.81` limits the baseline process to eight bits per sample.
+    for (offset, byte) in [(14, 0xc1), (14, 0xc2), (17, 12), (17, 0)] {
+        let original = replaced(image(0xc0), offset, &[byte]);
+        let mut bytes = original;
+        assert!(vens_core::jpeg::finish_page(&mut bytes, 9856).is_err());
+        assert_eq!(bytes, original);
+    }
+}
+
+#[test]
 fn a_scanned_page_needs_space_for_every_component_in_its_frame() {
     let gray = image(0xC0);
     let original = replaced(gray, COMPONENTS, &[3]);

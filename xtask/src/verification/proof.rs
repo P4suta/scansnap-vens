@@ -239,6 +239,8 @@ const PROOFS: &[Proof] = &[
         "jpeg::proofs::jpeg_height",
         &[
             "minimum grayscale page",
+            "progressive scanner output",
+            "unsupported sample precision",
             "maximum color height",
             "short component table",
             "zero width",
