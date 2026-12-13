@@ -771,6 +771,46 @@ fn a_fault_in_flight_can_complete_after_its_read_deadline() {
 }
 
 #[test]
+fn a_delayed_failed_write_restarts_retention_at_the_retry_page() {
+    let result = started::<2>(duplex()).map(|(bridge, id)| {
+        let (bridge, _) = feed(
+            bridge,
+            [
+                (2, page(Side::Front, "front")),
+                (3, page(Side::Back, "back")),
+                (4, Input::Finished(Ending::Completed)),
+            ],
+        );
+        let next = || request(Request::NextDocument(id), "read");
+        let (bridge, _) = bridge.handle(next(), Moment::from_millis(5));
+        let (bridge, _) = bridge.handle(
+            Input::PageWritten {
+                id,
+                returned: Some("front"),
+            },
+            Moment::from_millis(70_000),
+        );
+        let job = |millis| status_of(&bridge, millis).and_then(|state| state.job);
+        assert_eq!(job(129_999), Some(info(id, 0, 2, JobState::Processing)));
+        assert_eq!(job(130_000), None);
+        let (bridge, log) = feed(bridge, [(129_999, next()), (130_000, next())]);
+        assert_eq!(
+            log,
+            [
+                reply("read", Response::Page("front")),
+                reply("read", Response::Page("back"))
+            ]
+        );
+        assert_eq!(
+            status_of(&bridge, 139_999).and_then(|state| state.job),
+            Some(info(id, 2, 0, JobState::Completed))
+        );
+        status_of(&bridge, 140_000)
+    });
+    assert_eq!(result, Some(IDLE));
+}
+
+#[test]
 fn a_failed_write_keeps_the_same_page_at_the_front_of_the_job() {
     check(started::<4>(duplex()).map(|(bridge, id)| {
         let (bridge, _) = feed(
