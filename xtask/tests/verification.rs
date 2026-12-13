@@ -247,6 +247,26 @@ fn the_shard_must_account_for_each_viable_mutation_as_caught() {
 }
 
 #[test]
+fn a_truncated_caller_log_repeats_only_the_baseline() {
+    let result = Fixture::new().and_then(|fixture| {
+        let args = ["mutants", "crates/vens-net/src/scan.rs"];
+        let report = format!("Found 1 mutant to test\nok       Unmutated baseline\ncaught   {MUTANT}\n1 mutant tested: 1 caught");
+        let first = fixture.run(&args, &report, "1", MUTANT)?;
+        let cache = fixture.0.path().join("target/scan-verification").join(format!("{:064}", 1));
+        fs::write(cache.join("caller tests.log"), "test baseline ... ok\n")?;
+        let repeated = fixture.run(&args, "", "1", MUTANT)?;
+        let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+        Ok((
+            first.status.success(),
+            repeated.status.success(),
+            commands.matches("cargo test --locked").count(),
+            commands.matches("--shard ").count(),
+        ))
+    });
+    assert_eq!(result.ok(), Some((true, true, 2, 1)));
+}
+
+#[test]
 fn a_failed_shard_keeps_the_gate_closed_while_other_shards_finish() {
     let list = (1..=21)
         .map(|index| format!("{MUTANT} {index}"))

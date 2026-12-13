@@ -96,18 +96,20 @@ impl Image {
         let path = self
             .cache
             .join(format!("{}.log", label.replace(['/', ':'], "-")));
-        if let Ok(log) = fs::read_to_string(&path)
-            && complete(&log)
+        let footer = format!("\n# Completed {label} for {}\n", self.id);
+        if let Ok(cached) = fs::read_to_string(&path)
+            && let Some(log) = cached.strip_suffix(&footer)
+            && complete(log)
         {
             writeln!(io::stderr().lock(), "Reused {label}")?;
-            return Ok(log);
+            return Ok(log.to_owned());
         }
         let log = output(command)?;
         if !complete(&log) {
             return Err(io::Error::other(format!("incomplete {label}")));
         }
         let temporary = path.with_extension("partial");
-        fs::write(&temporary, &log)?;
+        write!(File::create(&temporary)?, "{log}{footer}")?;
         fs::rename(temporary, path)?;
         writeln!(io::stderr().lock(), "Verified {label}")?;
         Ok(log)
