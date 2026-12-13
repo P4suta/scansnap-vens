@@ -96,6 +96,22 @@ fn a_complete_front_and_an_unfinished_back_cannot_be_published() {
 }
 
 #[test]
+fn the_button_publishes_one_document_after_a_complete_scan() {
+    let result = vens_emulator::marked_stack().and_then(button_capture);
+    assert!(result.is_some_and(|(messages, count)| {
+        count == 1
+            && messages
+                .iter()
+                .filter_map(|line| line.strip_prefix("saved "))
+                .any(|path| {
+                    std::path::Path::new(path)
+                        .extension()
+                        .is_some_and(|ext| ext == "pdf")
+                })
+    }));
+}
+
+#[test]
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
         let output = tempfile::tempdir().ok()?;
