@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use core::num::NonZeroU16;
 
 use crate::{

@@ -90,6 +90,7 @@ impl Side {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct SheetIndex(u8);
 
 impl SheetIndex {
@@ -108,6 +109,7 @@ impl SheetIndex {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Sequence(u8);
 
 impl Sequence {
