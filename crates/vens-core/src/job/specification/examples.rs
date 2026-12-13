@@ -119,7 +119,7 @@ fn all_status_classes_have_one_rule_including_both_retry_limits() {
                 assert_eq!(result == Ok(End::Complete), !failed && status == 0);
                 assert_eq!(result == Ok(End::Ask), status == 2);
             }
-            for length in [0, 1, 2, 3, usize::MAX] {
+            for length in [0, 1, 2, 3, 65535, 65536, 0x0030_0040, usize::MAX] {
                 for page in [0, 1] {
                     for sequence in [0, 1, 255] {
                         let reply = Reply {
