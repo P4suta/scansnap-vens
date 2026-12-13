@@ -907,6 +907,57 @@ fn deleting_a_running_job_answers_its_waiting_request_and_frees_the_bridge_after
 }
 
 #[test]
+fn deletion_discards_the_queue_and_late_write_results() {
+    for returned in [Some("front"), None] {
+        check(started::<2>(duplex()).map(|(bridge, id)| {
+            let (bridge, _) = feed(
+                bridge,
+                [
+                    (2, page(Side::Front, "front")),
+                    (3, page(Side::Back, "back")),
+                ],
+            );
+            let (bridge, sent) = bridge.handle(
+                request(Request::NextDocument(id), "read"),
+                Moment::from_millis(4),
+            );
+            assert_eq!(
+                sent.into_iter().next(),
+                Some(Effect::Transfer {
+                    responder: "read",
+                    id,
+                    page: "front"
+                })
+            );
+            let (bridge, log) = feed(
+                bridge,
+                [
+                    (5, request(Request::DeleteJob(id), "delete")),
+                    (6, Input::PageWritten { id, returned }),
+                    (7, page(Side::Front, "later")),
+                    (8, request(Request::NextDocument(id), "retry")),
+                ],
+            );
+            let canceled = status_of(&bridge, 9).and_then(|state| state.job);
+            let (bridge, _) = feed(bridge, [(10, Input::Finished(Ending::Completed))]);
+            (
+                (log, canceled, status_of(&bridge, 11)),
+                (
+                    Vec::from([
+                        reply("delete", Response::Deleted),
+                        Vec::new(),
+                        Vec::new(),
+                        reply("retry", Response::NotFound),
+                    ]),
+                    Some(info(id, 0, 0, JobState::Canceled)),
+                    IDLE,
+                ),
+            )
+        }));
+    }
+}
+
+#[test]
 fn deleting_a_finished_job_frees_the_bridge_at_once() {
     let checks = started::<4>(duplex()).map(|(bridge, id)| {
         let (bridge, mut log) = feed(
