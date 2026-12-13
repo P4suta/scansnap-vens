@@ -28,7 +28,9 @@ A release failure can still leave a complete PDF.
 If the log says `the scanner fed no sheet`, check that the paper sits in the top chute.
 If the scan failed before it finished, the daemon discards the partial document.
 For a paper jam, follow the [ScanSnap instructions for removing a jammed sheet](https://www.pfu.ricoh.com/imaging/downloads/manual/ss_webhelp/en/help/webhelp/topic/tb_scan_jam_howto.html).
-If the scanner fed two sheets at once, [fan the stack before reloading it](https://www.pfu.ricoh.com/imaging/downloads/manual/ss_webhelp/en/help/webhelp/topic/tb_multi_detect.html).
+For `3/80/02`, check the [top of the document feeder](https://www.pfu.ricoh.com/imaging/downloads/manual/cloud_ios/ix1300/en/troublecloudmobile/topic/msg_cover_open_ix500.html) and close it if necessary.
+For `3/80/07`, check for overlapping sheets and [fan the stack before reloading it](https://www.pfu.ricoh.com/imaging/downloads/manual/ss_webhelp/en/help/webhelp/topic/tb_multi_detect.html?model=ix1300).
+The [scan rules](scan-rules.md#when-the-job-ends) explain the limits of both diagnoses.
 Reload the full stack in the original order and wait for the button prompt before scanning again.
 For a size limit error, split the stack into smaller batches.
 A button scan accepts up to 128 duplex sheets and 256 MiB of compressed image data in total.

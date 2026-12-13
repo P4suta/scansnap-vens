@@ -36,24 +36,56 @@ Each container has limits of two CPUs, 2 GiB of memory, and 900 seconds.
 
 ### What the local checks cover
 
-The runner compares the [proof list](../xtask/src/verification/proof.rs) with `cargo kani list` in each of `vens-core`, `vens-net`, `vens-escl`, `vens-cli`, and `vens-daemon`.
+The [scan rules](scan-rules.md) distinguish the recorded behavior from host policy.
+The `scan-specification` package checks the rules and recordings without a dependency on the driver.
+The [rule proofs](../crates/vens-core/src/job/specification/proofs.rs) require exactly one applicable rule for the feed sensors, image reads, sense data, recovery, page height, and job end.
+The selector proof covers every pattern of matches in tables of three, four, five, and nine rules, even when two rules give the same result.
+The settings proof requires a unique 32-byte pre-read payload and a unique 80-byte parameter payload under the [request rules](../crates/vens-core/src/job/specification/requests.rs).
+The [command proofs](../crates/vens-core/src/job/specification/frames.rs) compare the decoder with the required byte layout for all ten operations.
+They vary every byte and every length through 65 header bytes and 81 payload bytes, one byte beyond each limit.
+For a given sender and operation, two accepted requests must agree in every byte, including padding.
+The host checks cover discovery, keepalives, reservation, release, and the sender addresses in commands.
+The job proofs compare the driver's encoded requests with the same rules that interpret the recordings.
+The [driver checks](../crates/vens-core/src/job/refinement.rs) also require a decreasing bound on retries within a side.
+
+The runner compares the [proof list](../xtask/src/verification/proof.rs) with `cargo kani list` in each of `scan-specification`, `vens-core`, `vens-net`, `vens-escl`, `vens-cli`, and `vens-daemon`.
 A full run rejects a missing or unregistered proof.
 Kani must reach each named boundary case and pass its loop unwinding checks.
+The runner rejects conflicting results and missing or duplicate summaries.
 
 The [job proofs](../crates/vens-core/src/job/proofs.rs) check [page wraparound](../crates/vens-core/src/scan/proofs.rs), sequence exhaustion, both 100-retry limits, side order, sheet counts, and cleanup.
-They check the feed sensors, registered host, final chunk, sense data, and page height before the next side or sheet.
+The page proof derives the wire index from every possible 32-bit sheet count.
+The host count saturates at its largest value while the wire index continues to wrap.
+The read and sheet proofs vary the wire position independently of the reported count.
+They must reach the first front, the first back, and the following front with the count still at its limit.
+The command tests compare the proof inputs with two full cycles of the index for both sides and every sequence number.
+The job proofs check the feed sensors, registered host, final chunk, sense data, and page height before the next side or sheet.
 If a request for error details fails, the job sends an end command only after the scanner has accepted the start command.
+The end command starts with a fresh retry budget and retains any previous job error.
 The identifier proof varies the reply length from zero to 3,145,792 bytes, the two prefix bytes, and the first payload byte.
 It checks the start address and length of the data that the job passes to storage.
 The dimension check covers the same range of reply lengths and varies the first 34 bytes.
 Only 32-byte and 34-byte replies with a height from 1 to 65,535 lines can finish a page.
-The [image checks](../crates/vens-core/src/jpeg/proofs.rs) cover arbitrary inputs through 21 bytes and selected longer frame layouts.
+The [image checks](../crates/vens-core/src/jpeg/proofs.rs) cover arbitrary inputs through 27 bytes and selected longer frame layouts.
 For each supported frame marker, they check every declared frame length and each input prefix through the first component.
 The field readers and height correction reject frames that declare fewer than 11 bytes.
-Before delivery, the page checks also verify the length of the component table and the end marker.
-They don't decode compressed pixels.
+Before delivery, the page checks also verify baseline coding, the component table length, scan boundaries, and the end marker.
+The grayscale proof varies the component and scan fields of a 28-byte page.
+The color proof varies all three labels, selectors, and sampling factors for a single interleaved scan.
+The marker checks vary the leading segment marker and test a run of fill bytes before the frame.
+The restart check varies every interval and both restart numbers in a scan with two restart markers.
+Another proof varies nine consecutive restart numbers to cover a complete cycle and the return to zero.
+After the last scan, the end marker check covers every suffix up to ten bytes long after removing marker fill bytes.
+Page correction can shorten the image but can't add lines.
+The checks don't decode compressed pixels or measure the spacing between restart markers.
 
 The network checks cover discovery, reservation replies, command headers, [receive capacity](../crates/vens-net/src/channel/proofs.rs), and [release after a job](../crates/vens-net/src/session/proofs.rs).
+The [wire checks](../crates/vens-core/src/wire/proofs.rs) vary every write offset, source length through 16 bytes, and destination length through 128 bytes.
+They also cover four-byte reads at every offset in packets up to 40 bytes long.
+The [registration checks](../crates/vens-net/src/session/registration.rs) vary all 64 status bytes, all lengths through 64 bytes, and the full command status word.
+They check that the reservation carries the prepared host ID for every address, port, paper state, and reservation result.
+The session proof uses January 1, 2026.
+The job proof compares every supported timestamp with the [host profile](../crates/vens-core/src/job/specification/station.rs).
 The [request check](../crates/vens-core/src/command/proofs.rs) compares all 64 header bytes for 6-byte, 10-byte, and 12-byte commands.
 For each sheet and side, the page check follows the image and dimension requests through encoding.
 It checks the page identifier, side, sequence number, and transfer sizes in the transmitted bytes.
@@ -69,18 +101,25 @@ The [transfer proofs](../crates/vens-escl/src/bridge/transfer/proofs.rs) compare
 The first two checks cover up to six operations after reservation.
 A separate induction step starts in any matching scanning state and checks that one permitted operation preserves agreement.
 The operations include a new page, a request for the next page, a successful write, and a failed write that returns the page for retry.
-The checks track order, pending pages, losses, and successful writes.
+The checks account for each pending, delivered, or dropped page.
+Once the queue loses a page, no later page can reach a reader.
 An exhaustive test also compares 387,854 paths through 12 operations for simplex and duplex jobs.
 
 The [queue proof](../crates/vens-escl/src/bridge/proofs.rs) checks one insertion or removal at production capacity with an arbitrary head, length, and slot.
 The [lifecycle checks](../crates/vens-escl/src/bridge/transfer/lifecycle.rs) cover cancellation, delayed writes, faults, and the 10-second and 60-second deadlines.
 They check that a second job can't displace a pending page.
 When two readers wait, only the second can receive a page or the end of the job.
+The [response proof](../crates/vens-daemon/src/http/proofs.rs) checks that HTTP 200 preserves the page address, length, and `image/jpeg` type.
+It covers every length through the combined payload limit of 256 read replies.
+It distinguishes HTTP 404 at the end of a job, HTTP 409 for each of four failures, and HTTP 503 for a displaced reader.
+The proof ends at the response body.
+The [server tests](../crates/vens-daemon/tests/server.rs) exercise the socket connection.
 Other checks cover job identifiers, requests for a different job, and combinations of omitted, supported, and representative unsupported scan settings.
 These checks complement the [emulator and hardware runs](adr/verify-with-an-emulator-and-explicit-hardware-runs.md).
 
 The [recovery check](../crates/vens-cli/src/report/proofs.rs) compares the number of saved images with the sheet count after a release or trace write failure.
 It checks the sheet number to reload or resume from for every positive file count.
+After a possible double feed, the command asks the user to compare the images with the originals before choosing a sheet.
 The [button capture check](../crates/vens-daemon/src/capture/proofs.rs) compares the page count and total image size to the limits of 256 sides and 256 MiB.
 For all 256 pages, the PDF check verifies that the page, image, and content stream use distinct references.
 It checks for conflicts with earlier pages, the catalog, and the page tree.
@@ -93,11 +132,12 @@ Mutations that fail to compile count as unviable.
 Each target needs at least one caught mutation.
 
 To investigate a failure, run `mise x -- just prove` or `mise x -- just mutants` for the full stage.
-Pass a proof name or source file to narrow the run.
+Pass a proof name or package to `prove` and a source file to `mutants` to narrow the run.
 A filename such as `job.rs` selects every matching target.
 Use a repository path to select one file.
 
 ```sh
+mise x -- just prove scan-specification
 mise x -- just prove image_identifiers
 mise x -- just mutants bridge.rs
 mise x -- just mutants crates/vens-net/src/scan.rs

@@ -42,10 +42,16 @@ Existing files stay intact.
 If the subfolder already exists, wait a second before trying again.
 Use `vens scan -- -scans` for a folder named `-scans`.
 
-If a scan stops, keep the completed files and follow the sheet number in the error message.
+If a scan stops, keep the completed files.
+When the error message gives a sheet number, resume with that sheet.
 If the last file is `sheet-002-front.jpg`, reload sheet 2 and all later sheets.
 The retry starts numbering at 1 in a separate subfolder, so keep only one copy of the repeated front.
 If the release or trace write fails and the command reports all images saved, keep the files without scanning again.
+
+If the scanner reports `3/80/07`, check for overlapping sheets.
+Compare the saved images with the originals and resume with the first missing or incomplete sheet.
+If it reports `3/80/02`, check the top of the document feeder and close it if necessary.
+The [scan rules](scan-rules.md#when-the-job-ends) explain why these codes suggest possible causes.
 
 For diagnostics, `vens --version` and `vensd --version` print the installed versions.
 Use `--trace` only with a new file in a private folder.
