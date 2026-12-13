@@ -184,6 +184,23 @@ fn an_interrupted_shard_cannot_pass_with_only_the_last_mutant_line() {
 }
 
 #[test]
+fn the_shard_must_account_for_each_viable_mutation_as_caught() {
+    let report = |line: &str, total: &str| {
+        format!(
+            "Found 1 mutant to test\nok       Unmutated baseline\n{line}\n1 mutant tested: 1 {total}"
+        )
+    };
+    for status in ["MISSED", "TIMEOUT", "unviable"] {
+        let log = report(&format!("{status} {MUTANT}"), &status.to_lowercase());
+        assert_eq!(mutations(MUTANT, &log), Some(false), "{status}");
+    }
+    let caught = report(&format!("caught   {MUTANT}"), "caught");
+    assert_eq!(mutations("", &caught), Some(false));
+    assert_eq!(mutations(&format!("{MUTANT} twice"), &caught), Some(false));
+    assert_eq!(mutations(MUTANT, &caught), Some(true));
+}
+
+#[test]
 fn a_failed_shard_keeps_the_gate_closed_while_other_shards_finish() {
     let list = (1..=21)
         .map(|index| format!("{MUTANT} {index}"))
