@@ -513,6 +513,37 @@ fn pages_arrive_in_order_and_a_waiting_request_gets_the_next_page() {
 }
 
 #[test]
+fn a_waiting_one_sided_request_counts_only_the_next_front() {
+    check(started::<4>(simplex()).map(|(bridge, id)| {
+        let (bridge, log) = feed(
+            bridge,
+            [
+                (2, page(Side::Front, "front 1")),
+                (3, request(Request::NextDocument(id), "first")),
+                (4, request(Request::NextDocument(id), "waiting")),
+                (5, page(Side::Back, "back 1")),
+                (6, page(Side::Front, "front 2")),
+            ],
+        );
+        let job = status_of(&bridge, 7).and_then(|status| status.job);
+        (
+            (log, job),
+            (
+                [
+                    Effects::new(),
+                    reply("first", Response::Page("front 1")),
+                    Effects::new(),
+                    Effects::new(),
+                    reply("waiting", Response::Page("front 2")),
+                ]
+                .to_vec(),
+                Some(info(id, 2, 0, JobState::Processing)),
+            ),
+        )
+    }));
+}
+
+#[test]
 fn a_one_sided_job_drops_the_back_sides() {
     let log = started::<4>(simplex()).map(|(bridge, id)| {
         feed(
