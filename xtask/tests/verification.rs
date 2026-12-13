@@ -37,7 +37,7 @@ case "$1" in
   buildx) printf 'sha256:%064d\n' "$DIGEST" ;;
   run)
     case "$*" in
-      *"cargo test "*) printf 'test baseline ... ok\n' ;;
+      *"cargo test "*) printf '%s\n' "$BASELINE" ;;
       *" --list") printf '%s\n' "$INVENTORY" ;;
       *) printf '%s\n' "$REPORT" ;;
     esac ;;
@@ -64,12 +64,24 @@ esac
         digest: &str,
         inventory: &str,
     ) -> io::Result<Output> {
+        self.run_with_baseline(args, report, digest, inventory, BASELINE)
+    }
+
+    fn run_with_baseline(
+        &self,
+        args: &[&str],
+        report: &str,
+        digest: &str,
+        inventory: &str,
+        baseline: &str,
+    ) -> io::Result<Output> {
         Command::new(env!("CARGO_BIN_EXE_xtask"))
             .current_dir(self.0.path())
             .env("PATH", self.0.path())
             .env("REPORT", report)
             .env("DIGEST", digest)
             .env("INVENTORY", inventory)
+            .env("BASELINE", baseline)
             .args(args)
             .output()
     }
@@ -241,6 +253,29 @@ fn only_matching_completed_proofs_survive_a_restart() {
 }
 
 const MUTANT: &str = "crates/vens-net/src/scan.rs:54:5: replace run with an error";
+const BASELINE: &str = "running 1 test
+test baseline ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+
+#[test]
+fn an_incomplete_baseline_cannot_start_mutation_testing() {
+    for baseline in [
+        String::from("running 1 test\ntest baseline ... ok"),
+        BASELINE.replace("1 test", "2 tests"),
+        BASELINE.replace("1 passed", "2 passed"),
+        BASELINE.replace("0 failed", "1 failed"),
+        BASELINE.replace("... ok", "... FAILED"),
+        format!("{BASELINE}\nrunning 1 test"),
+        format!("{BASELINE}\ntest result: FAILED"),
+    ] {
+        let result = Fixture::new().and_then(|fixture| {
+            let run = fixture.run_with_baseline(&["mutants"], "", "1", "", &baseline)?;
+            let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+            Ok((run.status.success(), commands.contains("cargo mutants")))
+        });
+        assert_eq!(result.ok(), Some((false, false)), "{baseline}");
+    }
+}
 
 fn mutations(list: &str, report: &str) -> Option<bool> {
     Fixture::new()

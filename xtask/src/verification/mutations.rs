@@ -232,15 +232,59 @@ fn complete(log: &str, expected: &BTreeSet<&str>) -> bool {
     remaining.is_empty() && summary == Some(expected_summary.as_str())
 }
 
+fn completed_tests(log: &str) -> bool {
+    let mut lines = log.lines().filter(|line| !line.is_empty());
+    let mut tested = false;
+    while let Some(start) = lines.next() {
+        let Some(count) = start
+            .strip_prefix("running ")
+            .and_then(|text| text.split_once(' '))
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+        else {
+            return false;
+        };
+        let noun = if count == 1 { "test" } else { "tests" };
+        if start != format!("running {count} {noun}") {
+            return false;
+        }
+        let mut passed = 0_usize;
+        let mut ignored = 0_usize;
+        for _ in 0..count {
+            match lines.next() {
+                Some(line) if line.starts_with("test ") && line.ends_with(" ... ok") => {
+                    passed = passed.saturating_add(1);
+                    tested = true;
+                }
+                // The full gate runs the exhaustive test separately.
+                Some(line)
+                    if line
+                        .starts_with("test bridge::transfer::explore_transfers ... ignored, ") =>
+                {
+                    ignored = ignored.saturating_add(1);
+                }
+                _ => return false,
+            }
+        }
+        let summary = format!(
+            "test result: ok. {passed} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out; finished in "
+        );
+        if !lines
+            .next()
+            .is_some_and(|line| line.starts_with(&summary) && line.ends_with('s'))
+        {
+            return false;
+        }
+    }
+    tested
+}
+
 pub(super) fn run(image: &Image, targets: &[&Target]) -> io::Result<()> {
     let mut baseline = image.run();
     baseline.args(["cargo", "test", "--locked"]);
     for package in PACKAGES {
         baseline.args(["-p", package]);
     }
-    image.checked_log("caller tests", &mut baseline, |log| {
-        log.lines().any(|line| line.ends_with(" ... ok")) && !log.contains("test result: FAILED")
-    })?;
+    image.checked_log("caller tests", &mut baseline, completed_tests)?;
 
     let mut failed = false;
     for target in targets {
