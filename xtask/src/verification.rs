@@ -114,7 +114,7 @@ impl Image {
         }
         let log = output(command)?;
         if !complete(&log) {
-            return Err(io::Error::other(format!("incomplete {label}")));
+            return Err(incomplete(label, &log));
         }
         let temporary = path.with_extension("partial");
         write!(File::create(&temporary)?, "{log}{footer}")?;
@@ -122,6 +122,25 @@ impl Image {
         writeln!(io::stderr().lock(), "Verified {label}")?;
         Ok(log)
     }
+}
+
+fn incomplete(label: &str, log: &str) -> io::Error {
+    let mut message = format!("incomplete {label}");
+    if label.starts_with("proof ") {
+        let mut lines = log.lines().map(str::trim);
+        while let Some(line) = lines.next() {
+            if line == "- Status: UNSATISFIABLE"
+                && let Some(case) = lines
+                    .next()
+                    .and_then(|line| line.strip_prefix("- Description: "))
+            {
+                message.push_str("\nKani couldn't reach ");
+                message.push_str(case);
+                message.push('.');
+            }
+        }
+    }
+    io::Error::other(message)
 }
 
 pub(crate) fn prove(name: Option<&str>) -> io::Result<()> {

@@ -226,7 +226,8 @@ fn a_successful_exit_cannot_hide_an_unreachable_cover() {
         )),
         Some((
             false,
-            "incomplete proof scan::proofs::page_cycle\n".to_owned()
+            "incomplete proof scan::proofs::page_cycle\nKani couldn't reach \"last page\".\n"
+                .to_owned()
         ))
     );
 }
