@@ -293,6 +293,11 @@ const PROOFS: &[Proof] = &[
             "wrong sequence",
             "final chunk",
             "ordinary chunk",
+        ],
+    ),
+    Proof::core(
+        "job::refinement::fragment_storage_failure",
+        &[
             "storage refused the last sequence",
             "storage refused a back fragment",
             "first front after count saturation",

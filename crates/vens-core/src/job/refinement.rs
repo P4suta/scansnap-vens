@@ -90,20 +90,10 @@ pub(super) fn storage_failed(
     );
 }
 
-#[kani::proof]
-#[kani::solver(minisat)]
-#[kani::unwind(13)]
-fn image_identifiers() {
-    use super::{
-        ChunkError, ImageRead, Pause,
-        specification::{self, Position, PrefixFault, Read, Reply, unique},
-    };
-    extern crate alloc;
-
-    let at: Position = kani::any();
+fn image_request(at: super::specification::Position) -> Awaiting {
     let side = if at.back { Side::Back } else { Side::Front };
     let (sheet, serial) = crate::scan::counters(at.ordinal, at.sequence);
-    let request = Awaiting {
+    Awaiting {
         job: Job {
             stage: Stage::Running,
             phase: Phase::Read {
@@ -115,6 +105,27 @@ fn image_identifiers() {
             no_data: kani::any(),
             busy: kani::any(),
         },
+    }
+}
+
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::unwind(13)]
+fn image_identifiers() {
+    use super::{
+        ChunkError, ImageRead, Pause,
+        specification::{self, Position, PrefixFault, Read, Reply, unique},
+    };
+    extern crate alloc;
+
+    let at: Position = kani::any();
+    let request = image_request(at);
+    let Phase::Read {
+        side,
+        sequence: serial,
+    } = request.job.phase
+    else {
+        panic!("missing image request");
     };
     let wire: Reply = kani::any();
     let length = wire.length;
@@ -145,20 +156,6 @@ fn image_identifiers() {
             (chunk.sheet_number(), chunk.side()),
             (request.job.sheets, side)
         );
-        storage_failed(
-            Job {
-                no_data: 0,
-                ..request.job
-            },
-            specification::requests::Operation::Image { page, sequence },
-            wire.status,
-            chunk.rejected(),
-        );
-        kani::cover!(
-            check && sequence == 255,
-            "storage refused the last sequence"
-        );
-        kani::cover!(!check && at.back, "storage refused a back fragment");
         chunk.stored()
     } else {
         step
@@ -170,14 +167,15 @@ fn image_identifiers() {
                 panic!("missing busy retry");
             };
             assert_eq!(pause.pause(), Pause::Busy);
-            assert_eq!(
-                pause.job,
-                Job {
+            let retry = Awaiting {
+                job: Job {
                     busy: request.job.busy + 1,
                     ..request.job
-                }
-            );
-            assert!(matches!(pause.resumed(), Step::Execute(retry) if retry.command() == command));
+                },
+            };
+            assert_eq!(pause.job, retry.job);
+            assert_eq!(pause.resumed(), Step::Execute(retry));
+            assert_eq!(retry.command(), command);
         }
         Read::BusyLimit => failed(next, JobError::RetriesExhausted(Pause::Busy)),
         Read::Refused => failed(
@@ -205,18 +203,18 @@ fn image_identifiers() {
                 let Step::Execute(sense) = next else {
                     panic!("missing sense after a rejected image");
                 };
-                assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
-                assert_eq!(sense.prior_failure(), Some(JobError::Chunk(error)));
-                assert_eq!(
-                    sense.job,
-                    Job {
+                let diagnose = Awaiting {
+                    job: Job {
                         busy: 0,
                         phase: Phase::SenseAfterRejectedRead {
                             error: JobError::Chunk(error),
                         },
                         ..request.job
-                    }
-                );
+                    },
+                };
+                assert_eq!(sense, diagnose);
+                assert_eq!(sense.prior_failure(), Some(JobError::Chunk(error)));
+                assert_eq!(diagnose.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
             } else {
                 failed(next, JobError::Chunk(error));
             }
@@ -278,14 +276,51 @@ fn image_identifiers() {
         "final chunk"
     );
     kani::cover!(!check && matches!(step, Step::Store(_)), "ordinary chunk");
+}
+
+// The identifier proof establishes that precisely these replies reach storage.
+// Check rejection separately so witnesses for a full buffer fit in the verification container.
+#[kani::proof]
+#[kani::solver(minisat)]
+#[kani::unwind(7)]
+fn fragment_storage_failure() {
+    use super::specification::{Position, requests::Operation};
+    extern crate alloc;
+
+    let at: Position = kani::any();
+    let page = at.page();
+    let sequence = at.sequence;
+    let request = image_request(at);
+    let check = kani::any();
+    let status = if check { 2 } else { 0 };
+    let length: usize = kani::any();
+    kani::assume((3..=0x0030_0040).contains(&length));
+    let mut reply = alloc::vec![0u8; length];
+    reply[0] = page;
+    reply[1] = sequence;
+    reply[2] = kani::any();
+    let Step::Store(chunk) = request.replied(wire_status(status, length), &reply) else {
+        panic!("matching image data must reach storage");
+    };
+    storage_failed(
+        Job {
+            no_data: 0,
+            ..request.job
+        },
+        Operation::Image { page, sequence },
+        status,
+        chunk.rejected(),
+    );
     kani::cover!(
-        request.job.sheets == u32::MAX && page == 0 && store,
+        check && sequence == 255,
+        "storage refused the last sequence"
+    );
+    kani::cover!(!check && at.back, "storage refused a back fragment");
+    kani::cover!(
+        request.job.sheets == u32::MAX && page == 0,
         "first front after count saturation"
     );
-    kani::cover!(
-        length == 0x0030_0040 && matches!(step, Step::Store(_)),
-        "full image buffer"
-    );
+    kani::cover!(length == 0x0030_0040, "full image buffer");
 }
 
 // Fix one command at a time so Kani can remove unrelated phases before checking the buffer.

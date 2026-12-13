@@ -72,6 +72,8 @@ The [network tests](../crates/vens-net/tests/scan.rs) disconnect the scanner at 
 The bound assumes that each operation returns.
 The identifier proof varies the reply length from zero to 3,145,792 bytes, the two prefix bytes, and the first payload byte.
 It checks the start address and length of the data that the job passes to storage.
+The storage proof covers the same positions and every reply that the identifier proof permits the host to store.
+It checks that rejecting a fragment preserves the sheet position and any required diagnosis.
 The dimension check covers the same range of reply lengths and varies the first 34 bytes.
 Only 32-byte and 34-byte replies with a height from 1 to 65,535 lines can finish a page.
 The [image checks](../crates/vens-core/src/jpeg/proofs.rs) cover arbitrary inputs through 27 bytes and selected longer frame layouts.
