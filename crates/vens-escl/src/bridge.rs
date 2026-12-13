@@ -1,3 +1,6 @@
+#[cfg(any(kani, test))]
+mod transfer;
+
 use core::mem;
 
 use crate::{
