@@ -10,6 +10,15 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "jpeg::proofs::restart_order",
+        &[
+            "largest restart interval",
+            "disabled restart interval",
+            "repeated restart number",
+            "last restart number used first",
+        ],
+    ),
+    Proof::core(
         "jpeg::proofs::frame_fill",
         &["truncated fill run", "dimensions after marker fill"],
     ),

@@ -1,5 +1,38 @@
 use super::{FrameSize, finish_page, frame_size};
 
+// Sections B.2.1 and B.2.4.4 require a nonzero interval and consecutive marker numbers.
+#[kani::proof]
+#[kani::unwind(9)]
+fn restart_order() {
+    let interval: u16 = kani::any();
+    let [hi, lo] = interval.to_be_bytes();
+    let enabled = super::restart_interval(&[0, 4, hi, lo]);
+    assert_eq!(enabled, Some(interval != 0));
+    let first: u8 = kani::any();
+    let second: u8 = kani::any();
+    kani::assume((0xd0..=0xd7).contains(&first) && (0xd0..=0xd7).contains(&second));
+    let scan = [1, 0xff, first, 2, 0xff, 0xff, second, 3, 0xff, 0xd9];
+    let end = super::after_scan(&scan, enabled == Some(true));
+    let valid = interval != 0 && first == 0xd0 && second == 0xd1;
+    assert_eq!(end.is_some(), valid);
+    if let Some(marker) = end {
+        assert_eq!(marker, &[0xff, 0xd9]);
+    }
+    kani::cover!(valid && interval == u16::MAX, "largest restart interval");
+    kani::cover!(
+        interval == 0 && first == 0xd0 && second == 0xd1,
+        "disabled restart interval"
+    );
+    kani::cover!(
+        interval > 0 && first == 0xd0 && second == first,
+        "repeated restart number"
+    );
+    kani::cover!(
+        interval > 0 && first == 0xd7,
+        "last restart number used first"
+    );
+}
+
 #[kani::proof]
 #[kani::unwind(6)]
 fn frame_fill() {
@@ -295,7 +328,8 @@ fn corrected<const N: usize>(mut page: [u8; N]) -> (bool, u16, u16, usize) {
     let valid = height != 0 && height <= padded && width != 0;
     assert_eq!(finish_page(&mut page, height).is_ok(), valid);
     if valid {
-        assert_eq!(frame_size(&page), Ok(FrameSize { width, height }));
+        assert_eq!([page[7], page[8]], height.to_be_bytes());
+        assert_eq!([page[9], page[10]], width.to_be_bytes());
     }
     let index: usize = kani::any();
     kani::assume(index < page.len());

@@ -423,6 +423,61 @@ fn the_end_of_one_scan_cannot_hide_another_image() {
 }
 
 #[test]
+fn restart_markers_need_an_interval_and_a_counter_starting_at_zero() {
+    // Sections B.2.1 and B.2.4.4 define the per-scan counter and the effect of zero intervals.
+    let interval = [0xff, 0xdd, 0, 4, 0, 1];
+    let disabled = [0xff, 0xdd, 0, 4, 0, 0];
+    let mut wrap = [0x12].to_vec();
+    for code in (0xd0..=0xd7).chain([0xd0]) {
+        wrap.extend_from_slice(&[0xff, code, 0x34]);
+    }
+    for position in [2, 26] {
+        let check = |settings: &[u8], data: &[u8], valid: bool| {
+            let mut page = image(0xc0).to_vec();
+            page.splice(36..38, data.iter().copied());
+            page.splice(position..position, settings.iter().copied());
+            let before = page.clone();
+            let result = vens_core::jpeg::finish_page(&mut page, 9856);
+            assert_eq!(result.is_ok(), valid, "{position} {settings:?} {data:?}");
+            if valid {
+                assert_eq!(frame_size(&page).map(|size| size.height), Ok(9856));
+            } else {
+                assert_eq!(page, before);
+            }
+        };
+        check(&[], &wrap, false);
+        check(&disabled, &wrap, false);
+        check(&interval, &wrap, true);
+        check(&[interval, disabled].concat(), &wrap, false);
+        check(&[disabled, interval].concat(), &wrap, true);
+        check(&[0xff, 0xdd, 0, 3, 1], &[0x12], false);
+        check(&[0xff, 0xdd, 0, 5, 0, 1, 0], &[0x12], false);
+        check(&[0xff, 0xdd, 0, 4, 1, 0], &wrap, true);
+        check(&interval, &[0xff, 0xd0, 1], false);
+        check(&interval, &[1, 0xff, 0xd0], false);
+        check(&interval, &[1, 0xff, 0xd1, 2], false);
+        check(&interval, &[1, 0xff, 0xd0, 2, 0xff, 0xd0, 3], false);
+        check(&interval, &[1, 0xff, 0xd0, 0xff, 0xd1, 2], false);
+        check(&interval, &[1, 0xff, 0xff, 0xd0, 2], true);
+        check(&interval, &[1, 0xff, 0xff, 0, 2], false);
+    }
+}
+
+#[test]
+fn a_new_scan_resets_the_counter_and_keeps_the_interval() {
+    for (next, valid) in [(0xd0, true), (0xd1, false)] {
+        let mut page = three_components();
+        page.truncate(32);
+        page.extend_from_slice(&[0xff, 0xdd, 0, 4, 0, 1]);
+        for (id, marker) in [(1, 0xd0), (2, next), (3, 0xd0)] {
+            page.extend_from_slice(&[0xff, 0xda, 0, 8, 1, id, 0, 0, 63, 0, 1, 0xff, marker, 2]);
+        }
+        page.extend_from_slice(&[0xff, 0xd9]);
+        assert_eq!(vens_core::jpeg::finish_page(&mut page, 9856).is_ok(), valid);
+    }
+}
+
+#[test]
 fn a_scan_can_follow_metadata_and_contain_escaped_marker_bytes() {
     let mut page = image(0xc0).to_vec();
     page.splice(36..38, [0xff, 0, 0xd9, 0xff, 0xd0, 0x12]);

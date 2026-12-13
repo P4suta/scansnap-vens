@@ -9,6 +9,9 @@ const FIRST_FRAME_MARKER: u8 = 0xC0;
 const LAST_FRAME_MARKER: u8 = 0xC2;
 const START_OF_SCAN: u8 = 0xDA;
 const END_OF_IMAGE: u8 = 0xD9;
+const DEFINE_RESTART_INTERVAL: u8 = 0xDD;
+const FIRST_RESTART: u8 = 0xD0;
+const LAST_RESTART: u8 = 0xD7;
 const MARKER_LENGTH: usize = 2;
 const LENGTH_FIELD: usize = 2;
 // Table B.2 of `ITU-T T.81` requires eight bytes plus at least one three-byte component.
@@ -40,6 +43,7 @@ struct FrameHeader {
     marker: usize,
     height: usize,
     length: usize,
+    restart: bool,
 }
 
 impl FrameHeader {
@@ -64,7 +68,18 @@ impl FrameHeader {
 
 // Section B.2.4 permits coding tables, restart intervals, `APPn` segments, and comments.
 const fn tables_or_metadata(marker: u8) -> bool {
-    matches!(marker, 0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..=0xef | 0xfe)
+    matches!(
+        marker,
+        0xc4 | 0xcc | 0xdb | DEFINE_RESTART_INTERVAL | 0xe0..=0xef | 0xfe
+    )
+}
+
+// Table B.7 fixes the length at four bytes, including the length field.
+fn restart_interval(segment: &[u8]) -> Option<bool> {
+    let [0, 4, high, low] = segment else {
+        return None;
+    };
+    Some(*high != 0 || *low != 0)
 }
 
 fn frame_header(image: &[u8], minimum_length: usize) -> Result<FrameHeader, JpegError> {
@@ -75,6 +90,7 @@ fn frame_header(image: &[u8], minimum_length: usize) -> Result<FrameHeader, Jpeg
         return Err(JpegError::Truncated);
     }
     let mut offset = START_OF_IMAGE.len();
+    let mut restart = false;
     loop {
         let [prefix, marker] = field(image, offset).ok_or(JpegError::Truncated)?;
         if prefix != MARKER_PREFIX {
@@ -113,9 +129,15 @@ fn frame_header(image: &[u8], minimum_length: usize) -> Result<FrameHeader, Jpeg
                     .checked_add(HEIGHT_IN_FRAME)
                     .ok_or(JpegError::Truncated)?,
                 length,
+                restart,
             });
         }
-        offset = body.checked_add(length).ok_or(JpegError::Truncated)?;
+        let end = body.checked_add(length).ok_or(JpegError::Truncated)?;
+        if marker == DEFINE_RESTART_INTERVAL {
+            restart = restart_interval(image.get(body..end).ok_or(JpegError::Truncated)?)
+                .ok_or(JpegError::InvalidSegment { offset })?;
+        }
+        offset = end;
     }
 }
 
@@ -193,7 +215,7 @@ pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
     let mut pending = frame_components(components).ok_or(JpegError::InvalidSegment {
         offset: header.marker,
     })?;
-    scans(tail, components.len(), &mut pending).ok_or(JpegError::Truncated)?;
+    scans(tail, components.len(), &mut pending, header.restart).ok_or(JpegError::Truncated)?;
     write_height(image, header.height, height)
 }
 
@@ -252,7 +274,12 @@ fn select_components(body: &[u8], pending: &mut Components) -> Option<usize> {
 
 // Annex B of `ITU-T T.81` places at least one scan between the frame and the end marker.
 // A table or comment can contain marker bytes, so skip it by its declared length.
-fn scans(mut input: &[u8], mut remaining: usize, pending: &mut Components) -> Option<()> {
+fn scans(
+    mut input: &[u8],
+    mut remaining: usize,
+    pending: &mut Components,
+    mut restart: bool,
+) -> Option<()> {
     loop {
         let [MARKER_PREFIX, marker, rest @ ..] = input else {
             return None;
@@ -272,24 +299,40 @@ fn scans(mut input: &[u8], mut remaining: usize, pending: &mut Components) -> Op
         let (segment, next) = rest.split_at_checked(length)?;
         let body = segment.get(LENGTH_FIELD..)?;
         input = next;
-        if *marker == START_OF_SCAN {
+        if *marker == DEFINE_RESTART_INTERVAL {
+            restart = restart_interval(segment)?;
+        } else if *marker == START_OF_SCAN {
             remaining = remaining.checked_sub(select_components(body, pending)?)?;
-            input = after_scan(input)?;
+            input = after_scan(input, restart)?;
         }
     }
 }
 
 // FF 00 represents a data byte, and restart markers separate nonempty coded segments.
-fn after_scan(mut bytes: &[u8]) -> Option<&[u8]> {
+fn after_scan(mut bytes: &[u8], restart: bool) -> Option<&[u8]> {
     let mut data = false;
+    let mut next = FIRST_RESTART;
     loop {
         match bytes {
-            [] | [_] => return None,
+            [] | [_] | [MARKER_PREFIX, MARKER_PREFIX, 0, ..] => return None,
+            [MARKER_PREFIX, MARKER_PREFIX, ..] => bytes = bytes.get(1..)?,
             [MARKER_PREFIX, 0, rest @ ..] => {
                 data = true;
                 bytes = rest;
             }
-            [MARKER_PREFIX, 0xd0..=0xd7, rest @ ..] if data => {
+            [
+                MARKER_PREFIX,
+                marker @ FIRST_RESTART..=LAST_RESTART,
+                rest @ ..,
+            ] => {
+                if !restart || !data || *marker != next {
+                    return None;
+                }
+                next = if next == LAST_RESTART {
+                    FIRST_RESTART
+                } else {
+                    next.checked_add(1)?
+                };
                 data = false;
                 bytes = rest;
             }
