@@ -38,6 +38,7 @@ const TARGETS: &[Target] = &[
     Target::file("crates/vens-core/src/sense.rs"),
     Target::file("crates/vens-core/src/status.rs"),
     Target::file("crates/vens-core/src/trigger.rs"),
+    Target::file("crates/vens-core/src/wire.rs"),
     Target::file("crates/vens-net/src/scan.rs"),
     Target::file("crates/vens-net/src/session.rs"),
     Target::within("crates/vens-net/src/host.rs", r"\bDirectorySink\b"),
@@ -255,7 +256,7 @@ fn completed_tests(log: &str) -> bool {
                     passed = passed.saturating_add(1);
                     tested = true;
                 }
-                // The full gate runs the exhaustive test separately.
+                // The full gate runs the exhaustive test before mutation testing.
                 Some(line)
                     if line
                         .starts_with("test bridge::transfer::explore_transfers ... ignored, ") =>

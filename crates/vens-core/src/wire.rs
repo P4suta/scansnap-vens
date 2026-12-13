@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 pub(crate) const KEY: [u8; 4] = *b"VENS";
 pub(crate) const INTERFACE_VERSION: [u8; 2] = [0x00, 0x10];
 

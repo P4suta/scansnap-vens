@@ -10,6 +10,24 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "wire::proofs::wire_fields",
+        &[
+            "last image request byte",
+            "last host identifier byte",
+            "short destination",
+            "offset beyond the frame",
+        ],
+    ),
+    Proof::core(
+        "wire::proofs::keyed_word",
+        &[
+            "command status field",
+            "last word of short reply",
+            "length before key",
+            "unrepresentable end offset",
+        ],
+    ),
+    Proof::core(
         "job::specification::requests::unique_top_chute_settings",
         &[
             "one top chute pre-read",

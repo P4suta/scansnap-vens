@@ -322,6 +322,7 @@ fn the_full_mutation_run_includes_the_scan_path_and_its_callers() {
                 "sense",
                 "status",
                 "trigger",
+                "wire",
             ][..],
         ),
         (
