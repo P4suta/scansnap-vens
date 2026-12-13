@@ -172,6 +172,27 @@ fn a_segment_length_below_its_own_field_is_refused_with_its_position() {
 }
 
 #[test]
+fn only_tables_and_metadata_can_precede_the_frame() {
+    // Annex B.2.4 lists the marker segments that can precede a frame or scan.
+    for marker in 0..=u8::MAX {
+        let original = replaced(image(0xc0), 3, &[marker]);
+        let mut page = original;
+        let allowed = matches!(marker, 0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..=0xef | 0xfe);
+        assert_eq!(
+            vens_core::jpeg::finish_page(&mut page, 9856).is_ok(),
+            allowed,
+            "{marker:#x}"
+        );
+        let expected = if allowed {
+            replaced(original, HEIGHT_OFFSET, &9856_u16.to_be_bytes())
+        } else {
+            original
+        };
+        assert_eq!(page, expected);
+    }
+}
+
+#[test]
 fn an_empty_comment_leaves_the_frame_header_readable() {
     let mut bytes = [0xFF, 0xD8, 0xFF, 0xFE, 0, 2].to_vec();
     bytes.extend(image(0xC0).into_iter().skip(2));

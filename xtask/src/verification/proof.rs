@@ -9,6 +9,15 @@ pub(super) struct Proof {
 }
 
 const PROOFS: &[Proof] = &[
+    Proof::core(
+        "jpeg::proofs::leading_segment",
+        &[
+            "end marker inside a comment",
+            "second start marker",
+            "restart outside a scan",
+            "last application segment",
+        ],
+    ),
     Proof::daemon(
         "http::proofs::next_document",
         &[

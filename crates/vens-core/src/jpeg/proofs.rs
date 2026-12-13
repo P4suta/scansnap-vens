@@ -1,6 +1,32 @@
 use super::{FrameSize, finish_page, frame_size};
 
 #[kani::proof]
+#[kani::unwind(3)]
+fn leading_segment() {
+    let marker: u8 = kani::any();
+    let [first, last]: [u8; 2] = kani::any();
+    let bytes = [
+        0xff, 0xd8, 0xff, marker, 0, 4, first, last, 0xff, 0xc0, 0, 11, 8, 1, 0, 1, 0, 1, 1, 0x11,
+        0,
+    ];
+    let tables = matches!(marker, 196 | 204 | 219 | 221);
+    let metadata = marker >> 4 == 14 || marker == 254;
+    let header = super::frame_header(&bytes, 0);
+    assert_eq!(header.is_ok(), tables || metadata);
+    if let Ok(header) = header {
+        assert_eq!(header.marker, 8);
+        assert_eq!(header.height, 13);
+        kani::cover!(
+            marker == 0xfe && [first, last] == [0xff, 0xd9],
+            "end marker inside a comment"
+        );
+    }
+    kani::cover!(marker == 0xd8, "second start marker");
+    kani::cover!(marker == 0xd7, "restart outside a scan");
+    kani::cover!(marker == 0xef, "last application segment");
+}
+
+#[kani::proof]
 #[kani::unwind(5)]
 fn frame_fields() {
     use super::{JpegError, components, set_height};

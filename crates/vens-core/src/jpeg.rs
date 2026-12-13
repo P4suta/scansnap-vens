@@ -62,6 +62,11 @@ impl FrameHeader {
     }
 }
 
+// Section B.2.4 permits coding tables, restart intervals, `APPn` segments, and comments.
+const fn tables_or_metadata(marker: u8) -> bool {
+    matches!(marker, 0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..=0xef | 0xfe)
+}
+
 fn frame_header(image: &[u8], minimum_length: usize) -> Result<FrameHeader, JpegError> {
     if field(image, 0) != Some(START_OF_IMAGE) {
         return Err(JpegError::NotJpeg);
@@ -86,6 +91,9 @@ fn frame_header(image: &[u8], minimum_length: usize) -> Result<FrameHeader, Jpeg
             .map(usize::from)
             .ok_or(JpegError::Truncated)?;
         let frame = matches!(marker, FIRST_FRAME_MARKER..=LAST_FRAME_MARKER);
+        if !frame && !tables_or_metadata(marker) {
+            return Err(JpegError::InvalidSegment { offset });
+        }
         let minimum = if frame {
             MIN_FRAME_LENGTH
         } else {
@@ -253,7 +261,7 @@ fn scans(mut input: &[u8], mut remaining: usize, pending: &mut Components) -> Op
                 input = input.get(1..)?;
                 continue;
             }
-            START_OF_SCAN | 0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => {}
+            kind if kind == START_OF_SCAN || tables_or_metadata(kind) => {}
             _ => return None,
         }
         let length = usize::from(u16::from_be_bytes(*rest.first_chunk()?));
