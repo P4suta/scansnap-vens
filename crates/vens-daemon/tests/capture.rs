@@ -50,6 +50,27 @@ fn a_two_mebibyte_image_fits_in_a_button_scan() {
     }
 }
 
+const FRAME: &[u8] = &[
+    0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 1, 0x01, 0x2C, 1, 1, 0x11, 0, 0xFF, 0xD9,
+];
+
+#[test]
+fn a_scan_at_three_hundred_dots_per_inch_preserves_its_physical_size() {
+    let result = (|| {
+        let mut pdf = Pdf::default();
+        pdf.append(0, Side::Front, FRAME).ok()?;
+        pdf.finish(0, Side::Front, 600).ok()?;
+        let folder = tempfile::tempdir().ok()?;
+        let bytes = std::fs::read(pdf.publish(folder.path()).ok()?).ok()?;
+        let objects = String::from_utf8_lossy(&bytes);
+        Some((
+            object(&objects, 3)?.contains("/MediaBox [0 0 72 144]"),
+            object(&objects, 5)?.contains("72 0 0 144 0 0 cm"),
+        ))
+    })();
+    assert_eq!(result, Some((true, true)));
+}
+
 #[test]
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
