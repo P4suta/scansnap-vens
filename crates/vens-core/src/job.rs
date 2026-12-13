@@ -312,7 +312,7 @@ impl Job {
                     data: chunk.data,
                     then: AfterStore::Sense { sequence },
                 }),
-                Ok(_) | Err(ChunkError::Truncated { .. }) => {
+                Ok(_) | Err(ChunkError::Truncated { actual: 0, .. }) => {
                     self.execute(Phase::SenseAfterRead { side, sequence })
                 }
                 Err(error) => self.fail(JobError::Chunk(error)),

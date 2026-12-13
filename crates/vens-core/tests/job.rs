@@ -321,6 +321,22 @@ fn an_out_of_order_chunk_ends_the_job_before_storage() {
 }
 
 #[test]
+fn a_partial_prefix_cannot_stand_for_an_empty_check_condition() {
+    for (status, data) in [(CHECK, &[0][..]), (GOOD, &[0]), (GOOD, &[])] {
+        assert_eq!(
+            image_response(status, data),
+            [
+                Seen::Op(0xD6),
+                Seen::Failed(JobError::Chunk(ChunkError::Truncated {
+                    expected: 2,
+                    actual: data.len()
+                })),
+            ]
+        );
+    }
+}
+
+#[test]
 fn an_empty_chute_fails_before_the_job_starts() {
     let replies = [
         (GOOD, Vec::new()),
