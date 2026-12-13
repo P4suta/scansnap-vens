@@ -125,6 +125,19 @@ pub(crate) fn mutants(file: Option<&str>) -> io::Result<()> {
     mutations::run(&Image::build()?, &targets)
 }
 
+pub(crate) fn check_source(candidate: Option<&str>) -> io::Result<()> {
+    let Some(source) = candidate else {
+        return Ok(());
+    };
+    let head = output(Command::new("git").args(["rev-parse", "--verify", "HEAD"]))?;
+    if source.len() != 40 || source != head.trim() {
+        return Err(io::Error::other(
+            "candidate must match the full HEAD commit",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn all() -> io::Result<()> {
     let image = Image::build()?;
     for proof in proof::select(None)? {

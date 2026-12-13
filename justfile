@@ -18,6 +18,9 @@ mutants file="":
 verify-local:
     cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- verify-local
 
+verify-candidate source_sha:
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- verify-candidate {{ quote(source_sha) }}
+
 fmt:
     cargo fmt --all
 

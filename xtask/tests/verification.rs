@@ -90,6 +90,46 @@ fn a_successful_exit_cannot_hide_an_unreachable_cover() {
     );
 }
 
+const SOURCE: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn candidate(source: &str, status: &str) -> io::Result<String> {
+    let fixture = Fixture::new()?;
+    let git = fixture.0.path().join("git");
+    fs::write(
+        &git,
+        format!(
+            r#"#!/bin/sh
+set -eu
+case "$*" in
+    "rev-parse --verify HEAD") printf '%s\n' '{SOURCE}' ;;
+    "status --porcelain=v1 --untracked-files=all --ignore-submodules=none") printf '%s' '{status}' ;;
+    *) exit 2 ;;
+esac
+"#
+        ),
+    )?;
+    fs::set_permissions(git, fs::Permissions::from_mode(0o700))?;
+    let result = fixture.run(&["verify-candidate", source], "", "1", "")?;
+    if result.status.success() {
+        return Err(io::Error::other("candidate bypassed the workspace check"));
+    }
+    Ok(String::from_utf8_lossy(&result.stderr).into_owned())
+}
+
+#[test]
+fn a_candidate_must_name_the_full_checked_out_commit() {
+    for other in [
+        "HEAD",
+        "0123456",
+        "1123456789abcdef0123456789abcdef01234567",
+    ] {
+        assert_eq!(
+            candidate(other, "").ok().as_deref(),
+            Some("candidate must match the full HEAD commit\n")
+        );
+    }
+}
+
 #[test]
 fn only_matching_completed_proofs_survive_a_restart() {
     let result = Fixture::new().and_then(|fixture| {

@@ -37,9 +37,14 @@ impl fmt::Display for Failure {
 fn run() -> Result<(), Failure> {
     match Command::parse(env::args().skip(1)).map_err(Failure::Usage)? {
         Command::Gate(task) => task::execute(task, &mut process::Host).map_err(Failure::Task),
-        Command::VerifyLocal => {
+        Command::Verify { candidate } => {
+            let check_source =
+                || verification::check_source(candidate.as_deref()).map_err(Failure::Verification);
+            check_source()?;
             task::execute(task::Task::Check, &mut process::Host).map_err(Failure::Task)?;
-            verification::all().map_err(Failure::Verification)
+            check_source()?;
+            verification::all().map_err(Failure::Verification)?;
+            check_source()
         }
         Command::Prove(name) => verification::prove(name.as_deref()).map_err(Failure::Verification),
         Command::Mutants(file) => {
