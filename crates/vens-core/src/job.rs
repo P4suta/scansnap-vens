@@ -19,12 +19,14 @@ const NO_DATA_RETRIES: u8 = 100;
 const BUSY_RETRIES: u8 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum Pause {
     NoDataYet,
     Busy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum JobError {
     NoPaper,
     UnsupportedPaperPath,

@@ -326,26 +326,13 @@ fn fragment_storage_failure() {
 // Fix one command at a time so Kani can remove unrelated phases before checking the buffer.
 fn check_cleanup(pending: Cleanup) -> (u32, u8, Action, JobError) {
     use super::{
-        ChunkError, Pause,
+        Pause,
         specification::{cleanup, unique},
     };
     extern crate alloc;
 
-    let expected = kani::any();
-    let actual = kani::any();
-    let fault = match kani::any::<u8>() {
-        0 => ChunkError::Truncated {
-            expected: 2,
-            actual: 1,
-        },
-        1 => ChunkError::PageMismatch { expected, actual },
-        _ => ChunkError::SequenceMismatch { expected, actual },
-    };
-    let prior = if kani::any() {
-        JobError::Chunk(fault)
-    } else {
-        JobError::StorageFailed
-    };
+    // Preserve the original value even for error and phase combinations the driver never enters.
+    let prior: JobError = kani::any();
     let outcome = Err(prior);
     let phase = match pending {
         Cleanup::ReadSense => Phase::SenseAfterRejectedRead { error: prior },
@@ -462,6 +449,24 @@ fn end_rejected_read() {
         prior == JobError::StorageFailed && action == Action::DiagnoseEnd,
         "rejected end keeps storage error"
     );
+    kani::cover!(
+        matches!(
+            prior,
+            JobError::Chunk(super::ChunkError::Truncated {
+                expected: 2,
+                actual: 0
+            })
+        ) && status == 0,
+        "empty image error after a successful end"
+    );
+    kani::cover!(
+        prior == JobError::HeightOutOfRange { lines: 0 } && action == Action::DiagnoseEnd,
+        "invalid height before end diagnosis"
+    );
+    kani::cover!(
+        prior == JobError::SequenceExhausted && busy == 100 && status == 8,
+        "sequence error after end retries run out"
+    );
 }
 
 #[kani::proof]
@@ -475,6 +480,23 @@ fn diagnose_rejected_end() {
     kani::cover!(
         prior == JobError::StorageFailed && status == 2 && action == Action::Report,
         "storage error after a refused diagnosis"
+    );
+    kani::cover!(
+        prior == JobError::Condition(super::Condition::PaperJam)
+            && status == 0
+            && action == Action::Report,
+        "jam after successful end diagnosis"
+    );
+    kani::cover!(
+        prior == JobError::RetriesExhausted(super::Pause::NoDataYet) && status == 2,
+        "data retry limit after refused end diagnosis"
+    );
+    kani::cover!(
+        matches!(
+            prior,
+            JobError::Sense(super::SenseError::InvalidLength { .. })
+        ) && action == Action::Wait,
+        "malformed sense during end diagnosis retry"
     );
     kani::cover!(
         status == 8 && busy == 100 && action == Action::Report,

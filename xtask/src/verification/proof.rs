@@ -271,6 +271,9 @@ const PROOFS: &[Proof] = &[
             "successful end keeps prefix error",
             "last end retry after invalid prefix",
             "rejected end keeps storage error",
+            "empty image error after a successful end",
+            "invalid height before end diagnosis",
+            "sequence error after end retries run out",
         ],
     ),
     Proof::core(
@@ -278,6 +281,9 @@ const PROOFS: &[Proof] = &[
         &[
             "prefix error after two refused diagnoses",
             "storage error after a refused diagnosis",
+            "jam after successful end diagnosis",
+            "data retry limit after refused end diagnosis",
+            "malformed sense during end diagnosis retry",
             "last diagnosis exhausted",
             "diagnosis retry after rejected end",
         ],

@@ -29,6 +29,7 @@ const INVALID_FIELD: u8 = 0x24;
 const NO_QUALIFIER: u8 = 0x00;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum Condition {
     EndOfSide,
     PaperJam,
@@ -47,6 +48,7 @@ pub enum Condition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum SenseError {
     Truncated { expected: usize, actual: usize },
     UnsupportedResponse { byte: u8 },

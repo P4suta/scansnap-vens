@@ -15,6 +15,7 @@ pub struct Chunk<'reply> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum ChunkError {
     Truncated { expected: usize, actual: usize },
     PageMismatch { expected: u8, actual: u8 },
@@ -73,6 +74,7 @@ pub struct PixelSize {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum PixelSizeError {
     UnexpectedLength { actual: usize },
 }
