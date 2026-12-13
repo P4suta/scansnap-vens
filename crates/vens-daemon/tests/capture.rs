@@ -134,6 +134,26 @@ fn a_button_scan_with_no_sheet_reports_the_empty_feed() {
 }
 
 #[test]
+fn a_refused_release_preserves_the_complete_button_document() {
+    let result = (|| {
+        let mut events = vens_emulator::marked_stack()?;
+        let release = events.last_mut()?;
+        release
+            .bytes
+            .get_mut(8..12)?
+            .copy_from_slice(&(-1_i32).to_be_bytes());
+        button_capture(events)
+    })();
+    assert!(result.is_some_and(|(messages, count)| {
+        count == 1
+            && messages
+                .iter()
+                .any(|line| line.starts_with("release after the button scan failed"))
+            && messages.iter().any(|line| line.starts_with("saved "))
+    }));
+}
+
+#[test]
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
         let output = tempfile::tempdir().ok()?;
