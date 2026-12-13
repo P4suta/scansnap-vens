@@ -1,5 +1,5 @@
-//! The correction follows section 8.4 of the ix1300-wifi protocol document.
-//! The marker segments and the frame header follow annex B of ITU-T T.81.
+//! The correction follows section 8.4 of the `ix1300-wifi` protocol document.
+//! The marker segments and the frame header follow annex B of `ITU-T T.81`.
 
 use vens_core::jpeg::{FrameSize, JpegError, components, frame_size, set_height};
 
@@ -16,7 +16,7 @@ fn image(frame_marker: u8) -> [u8; 34] {
         0x00,
         0x04,
         0xAA,
-        0xBB, // application segment
+        0xBB, // `APP0` segment
         0xFF,
         0xDB,
         0x00,

@@ -1,4 +1,4 @@
-//! Each subcommand runs on the emulator with a recorded fixture and produces what the user sees.
+//! The emulator replays scanner recordings to test command output, exit status, and saved files.
 //! The busy, keepalive, and no-paper cases come from hardware recordings.
 //! The occupied, unregistered, jam, refused release, and silent cases change recorded replies, because the scanner never showed them during the recordings.
 

@@ -7,7 +7,7 @@ pub mod session;
 
 use vens_net::trace::{self, Channel, Direction, Event};
 
-/// Marks the six synthetic images in feed order inside their JPEG comments.
+/// Marks the comment segment of each synthetic image with its position in feed order.
 #[must_use]
 pub fn marked_stack() -> Option<Vec<Event>> {
     let mut events = trace::parse(include_str!("../traces/three-duplex-sheets.trace")).ok()?;

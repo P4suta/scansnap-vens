@@ -148,7 +148,7 @@ pub struct UdpPort {
 impl UdpPort {
     /// # Errors
     ///
-    /// Fails when the socket can't be bound or configured.
+    /// Fails if the system can't bind the socket, enable broadcasts, or configure the read timeout.
     pub fn open(deadline: Duration) -> io::Result<Self> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, ANY_PORT))?;
         socket.set_broadcast(true)?;
@@ -209,7 +209,7 @@ pub struct TcpPort(TcpStream);
 impl TcpPort {
     /// # Errors
     ///
-    /// Fails when the peer doesn't accept within the deadline or the socket can't be configured.
+    /// Fails if the system can't connect to the peer or configure the stream.
     pub fn connect(address: SocketAddrV4, deadline: Duration) -> io::Result<Self> {
         let stream = TcpStream::connect_timeout(&SocketAddr::V4(address), deadline)?;
         stream.set_read_timeout(Some(deadline))?;

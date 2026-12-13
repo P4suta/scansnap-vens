@@ -1,4 +1,4 @@
-//! The command flow follows sections 8.1, 8.3, 8.4, 8.5, and 8.7 of the ix1300-wifi protocol document.
+//! The command flow follows sections 8.1, 8.3, 8.4, 8.5, and 8.7 of the `ix1300-wifi` protocol document.
 
 use vens_core::{
     command::ScsiStatus,

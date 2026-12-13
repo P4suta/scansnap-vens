@@ -1,4 +1,4 @@
-//! The job thread runs one scan and reports the reserve, each page, and the end to the owner.
+//! The job thread reports the reservation, each page, and the scan result to the server.
 //! A refusal before the reserve frees the job request at once, and the scanner stays free for its other hosts.
 //! The occupied, unregistered, jammed, and silent cases change recorded replies, because the scanner never showed them during the recordings.
 
@@ -24,7 +24,7 @@ const QUALIFIER: usize = 13;
 const ONE_SHEET_FRONT_IMAGE: usize = 76;
 const ONE_SHEET_LAST_SENSE: usize = 96;
 const ONE_SHEET_RELEASE_REPLY: usize = 100;
-/// The height in the frame header of the recorded front image, after the two leading bytes and the comment segment.
+/// The height field follows the two leading bytes and the comment segment in the recorded front image.
 const FRAME_HEIGHT: usize = 28;
 
 #[derive(Default)]

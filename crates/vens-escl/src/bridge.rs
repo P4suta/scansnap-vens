@@ -17,7 +17,7 @@ pub const HINT_MILLIS: u64 = 10_000;
 /// How long a finished job with pending pages stays after its end or its last page request, whichever came later.
 pub const RETENTION_MILLIS: u64 = 60_000;
 
-/// A reading of the owner's monotonic clock.
+/// A reading of the server's monotonic clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Moment(u64);
 
@@ -142,7 +142,7 @@ pub enum Response<P> {
     Page(P),
     Deleted,
     NotFound,
-    /// The answer to another method names the method that the resource allows.
+    /// The response names the method that the resource supports.
     MethodNotAllowed(Method),
     BadRequest,
     Conflict(Conflict),
@@ -363,7 +363,7 @@ fn job_id(seed: [u8; 16], number: u32) -> Uuid {
     for (slot, byte) in bytes.iter_mut().skip(12).zip(number.to_be_bytes()) {
         *slot ^= byte;
     }
-    // Set the required bits before clearing the other bits of each prefix.
+    // Each mask keeps the required prefix bit and the seed bits below the prefix.
     if let Some(version) = bytes.get_mut(6) {
         *version = (*version | 0x40) & 0x4F;
     }

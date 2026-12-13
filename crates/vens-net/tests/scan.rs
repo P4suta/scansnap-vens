@@ -1,4 +1,4 @@
-//! Drives the pure job over a scripted stream with the replies of section 8.1 of the ix1300-wifi protocol document.
+//! Drives the pure job over a scripted stream with the replies of section 8.1 of the `ix1300-wifi` protocol document.
 //! The keepalive cadence during a long job follows sections 5.1 and 5.3.
 
 use std::{
