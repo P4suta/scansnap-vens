@@ -109,7 +109,7 @@ fn a_button_feed_error_explains_how_to_prepare_the_stack_for_a_retry() {
     for (qualifier, detail, advice) in [
         (
             1,
-            "PaperJam",
+            "3/80/01",
             "Open the top of the feeder and gently remove the jammed paper.",
         ),
         (
@@ -129,6 +129,7 @@ fn a_button_feed_error_explains_how_to_prepare_the_stack_for_a_retry() {
             assert_eq!(count, 0);
             assert!(log.contains(detail), "{log}");
             assert!(log.contains(advice), "{log}");
+            assert!(!log.contains("Job(Condition("), "{log}");
             log.contains("No PDF was saved.") && log.contains("Rescan from the first sheet.")
         }));
     }

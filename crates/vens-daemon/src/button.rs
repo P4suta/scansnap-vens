@@ -151,15 +151,12 @@ where
                 ScanError::Sink(CaptureError::Image(error)) => {
                     log(&format!("the button scan failed: {error}"));
                 }
-                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {
-                    log(&format!("the button scan failed: {failure:?}"));
-                }
-            }
-            match failure {
                 ScanError::Sink(CaptureError::Limit) => {
+                    log(&format!("the button scan failed: {failure:?}"));
                     log("Split the stack into smaller batches.");
                 }
                 ScanError::Job(JobError::Condition(Condition::PaperJam)) => {
+                    log("The scanner reported a paper jam (3/80/01).");
                     log("Open the top of the feeder and gently remove the jammed paper.");
                 }
                 ScanError::Job(JobError::Condition(Condition::CoverOpen)) => {
@@ -172,7 +169,9 @@ where
                         "The scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them.",
                     );
                 }
-                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {}
+                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {
+                    log(&format!("the button scan failed: {failure:?}"));
+                }
             }
             if let Err(error) = release {
                 release_failed(error);
