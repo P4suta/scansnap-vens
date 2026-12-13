@@ -189,6 +189,17 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::proofs::diagnosis_partition",
+        &[
+            "checked status without a reservation",
+            "checked diagnosis cannot recurse",
+            "invalid checked image",
+            "checked end after busy replies",
+            "checked status with a reservation",
+            "high status bits are significant",
+        ],
+    ),
+    Proof::specification(
         "rules::proofs::sense_partition",
         &[
             "foreign format with empty bytes",

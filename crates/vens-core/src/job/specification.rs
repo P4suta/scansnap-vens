@@ -125,6 +125,35 @@ pub(super) fn read(at: Position, reply: Reply, busy: u8) -> [(bool, Read); 9] {
     ]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub(super) enum Exchange {
+    UnreservedStatus,
+    Reserved(requests::Operation),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Diagnosis {
+    Unchecked,
+    Withhold,
+    Request,
+}
+
+// Section 7.3 excludes sense before reservation.
+// Section 8.1 requires it on checked job commands.
+// The host stops the chain if the diagnostic command itself fails.
+pub(super) fn diagnosis(exchange: Exchange, status: u32) -> [(bool, Diagnosis); 3] {
+    let withheld = matches!(
+        exchange,
+        Exchange::UnreservedStatus | Exchange::Reserved(requests::Operation::Sense)
+    );
+    [
+        (status != 2, Diagnosis::Unchecked),
+        (status == 2 && withheld, Diagnosis::Withhold),
+        (status == 2 && !withheld, Diagnosis::Request),
+    ]
+}
+
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub(super) struct Sense {

@@ -226,6 +226,76 @@ fn read_partition() {
 }
 
 #[kani::proof]
+#[kani::unwind(11)]
+fn diagnosis_partition() {
+    use super::specification::{
+        Action, Cleanup, Diagnosis, Exchange, cleanup, diagnosis, requests::Operation,
+    };
+
+    let exchange: Exchange = kani::any();
+    let status: u32 = kani::any();
+    let busy: u8 = kani::any();
+    let Ok(choice) = unique(diagnosis(exchange, status)) else {
+        panic!("diagnosis rules must be exhaustive and disjoint");
+    };
+    let request = choice == Diagnosis::Request;
+    assert_eq!(choice == Diagnosis::Unchecked, status != 2);
+    match exchange {
+        Exchange::UnreservedStatus => {
+            assert!(!request);
+            kani::cover!(status == 2, "checked status without a reservation");
+        }
+        Exchange::Reserved(Operation::Sense) => {
+            assert!(!request);
+            for pending in [Cleanup::ReadSense, Cleanup::EndSense] {
+                let Ok(action) = unique(cleanup(pending, status, busy)) else {
+                    panic!("missing response to diagnosis");
+                };
+                assert_ne!(action, Action::DiagnoseEnd);
+            }
+            kani::cover!(status == 2, "checked diagnosis cannot recurse");
+        }
+        Exchange::Reserved(operation) => {
+            assert_eq!(request, status == 2);
+            if let Operation::Image { page, sequence } = operation {
+                let at = Position {
+                    ordinal: u32::from(page / 2),
+                    back: page % 2 == 1,
+                    sequence,
+                };
+                let reply = Reply {
+                    status,
+                    ..kani::any::<Reply>()
+                };
+                let Ok(rule) = unique(read(at, reply, busy)) else {
+                    panic!("missing image decision");
+                };
+                assert_eq!(
+                    request,
+                    matches!(rule, Read::Ask | Read::Reject { diagnose: true, .. })
+                );
+                kani::cover!(
+                    request && matches!(rule, Read::Reject { .. }),
+                    "invalid checked image"
+                );
+            }
+            if operation == Operation::End {
+                let outcome = unique(end(status, busy, kani::any()));
+                let failed = unique(cleanup(Cleanup::End, status, busy));
+                assert_eq!(outcome == Ok(End::Ask), request);
+                assert_eq!(failed == Ok(Action::DiagnoseEnd), request);
+                kani::cover!(request && busy == 100, "checked end after busy replies");
+            }
+            kani::cover!(
+                request && operation == Operation::Status,
+                "checked status with a reservation"
+            );
+            kani::cover!(status == 0x102, "high status bits are significant");
+        }
+    }
+}
+
+#[kani::proof]
 #[kani::unwind(7)]
 fn sense_partition() {
     let sense: Sense = kani::any();

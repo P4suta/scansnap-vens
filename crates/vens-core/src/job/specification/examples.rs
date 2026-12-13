@@ -70,6 +70,26 @@ fn both_measurement_layouts_accept_the_full_nonzero_height_range() {
 }
 
 #[test]
+fn the_same_checked_status_requires_sense_only_after_reservation() {
+    use super::{Diagnosis, Exchange, diagnosis, requests::Operation};
+
+    for (exchange, expected) in [
+        (Exchange::UnreservedStatus, Diagnosis::Withhold),
+        (Exchange::Reserved(Operation::Status), Diagnosis::Request),
+        (Exchange::Reserved(Operation::Sense), Diagnosis::Withhold),
+        (Exchange::Reserved(Operation::End), Diagnosis::Request),
+    ] {
+        assert_eq!(unique(diagnosis(exchange, 2)), Ok(expected));
+        for status in [0, 8, 0x102, u32::MAX] {
+            assert_eq!(
+                unique(diagnosis(exchange, status)),
+                Ok(Diagnosis::Unchecked)
+            );
+        }
+    }
+}
+
+#[test]
 fn the_exit_sensor_never_decides_where_a_sheet_is() {
     use super::{Feed, preflight};
 
