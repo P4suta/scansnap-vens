@@ -376,6 +376,45 @@ fn a_job_failure_is_reported_after_the_job_ends() {
 }
 
 #[test]
+fn a_disconnect_during_cleanup_preserves_the_scanner_diagnosis() {
+    for (code, condition) in [
+        (JAM, Condition::PaperJam),
+        ([3, 0x80, 7], Condition::DoubleFeed),
+    ] {
+        for checking_end in [false, true] {
+            let mut replies = setup();
+            replies.extend([
+                frame(GOOD, &[]),
+                frame(CHECK, &[]),
+                frame(GOOD, &sense(code)),
+            ]);
+            if checking_end {
+                replies.push(frame(CHECK, &[]));
+            }
+            assert_eq!(
+                scan(&replies, None).map(|(outcome, _, _)| outcome),
+                Some(Err(ScanError::Job(JobError::Condition(condition))))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_disconnect_ending_a_healthy_job_is_still_a_channel_failure() {
+    let mut replies = setup();
+    replies.extend([frame(CHECK, &[]), frame(GOOD, &sense(NO_PAPER))]);
+    for checking_end in [false, true] {
+        if checking_end {
+            replies.push(frame(CHECK, &[]));
+        }
+        assert_eq!(
+            scan(&replies, None).map(|(outcome, _, _)| outcome),
+            Some(Err(ScanError::Channel(ChannelError::Port(Closed))))
+        );
+    }
+}
+
+#[test]
 fn a_sink_failure_stops_the_scan_with_its_cause() {
     assert_eq!(
         scan(&one_sheet(), Some(1)).map(|(outcome, _, pages)| (outcome, pages.len())),

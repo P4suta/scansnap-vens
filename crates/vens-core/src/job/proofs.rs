@@ -311,6 +311,7 @@ fn job_cleanup() {
     };
     let result = end.replied(super::refinement::wire_status(last, 0), &[]);
     let prior = JobError::Refused { status: first };
+    assert_eq!(end.prior_failure(), failed_scan.then_some(prior));
     match rule {
         End::Wait => {
             let Step::Pause(retry) = result else {
@@ -335,6 +336,7 @@ fn job_cleanup() {
                 panic!("missing end command diagnosis");
             };
             assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
+            assert_eq!(sense.prior_failure(), failed_scan.then_some(prior));
             let outcome = if failed_scan { Err(prior) } else { Ok(()) };
             assert_eq!(
                 sense.job,

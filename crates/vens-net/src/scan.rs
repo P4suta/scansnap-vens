@@ -44,6 +44,7 @@ pub enum ScanError<P, K> {
 /// # Errors
 ///
 /// Fails when the command channel fails, the sink fails, or the job ends with an error.
+/// A disconnect during cleanup leaves the original job error in place.
 pub fn run<S: Stream, C: Clock, A: Keepalive, K: PageSink>(
     channel: &mut CommandChannel<S>,
     clock: &mut C,
@@ -58,7 +59,11 @@ pub fn run<S: Stream, C: Clock, A: Keepalive, K: PageSink>(
                 keepalive.tick(clock.now());
                 let reply = channel
                     .execute(&awaiting.command(), buffer)
-                    .map_err(ScanError::Channel)?;
+                    .map_err(|error| {
+                        awaiting
+                            .prior_failure()
+                            .map_or(ScanError::Channel(error), ScanError::Job)
+                    })?;
                 awaiting.replied(reply.status, reply.data)
             }
             Step::Pause(paused) => {

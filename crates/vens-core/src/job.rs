@@ -361,6 +361,22 @@ impl Job {
 }
 
 impl Awaiting {
+    /// Preserves the first failure if the channel closes during cleanup.
+    #[must_use]
+    pub const fn prior_failure(&self) -> Option<JobError> {
+        if let Phase::EndJob {
+            outcome: Err(first),
+        }
+        | Phase::SenseAfterEnd {
+            outcome: Err(first),
+        } = self.job.phase
+        {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
     #[must_use]
     pub fn command(&self) -> Command {
         let sheet = self.job.sheet;
