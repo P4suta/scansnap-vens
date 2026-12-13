@@ -1,9 +1,8 @@
 use std::{
     fmt,
-    fs::OpenOptions,
     io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket},
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -99,6 +98,20 @@ impl DirectorySink {
     pub fn written(&self) -> &[PathBuf] {
         &self.written
     }
+
+    fn publish(&self, path: &Path, image: &[u8]) -> io::Result<()> {
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let mut stage = builder.suffix(".part").tempfile_in(&self.directory)?;
+        stage.write_all(image)?;
+        stage.as_file().sync_all()?;
+        stage.persist_noclobber(path).map_err(|error| error.error)?;
+        Ok(())
+    }
 }
 
 impl PageSink for DirectorySink {
@@ -118,12 +131,7 @@ impl PageSink for DirectorySink {
         };
         let number = sheet.saturating_add(1);
         let path = self.directory.join(format!("sheet-{number:03}-{side}.jpg"));
-        let written = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .and_then(|mut file| file.write_all(&image));
-        if let Err(error) = written {
+        if let Err(error) = self.publish(&path, &image) {
             return Err(SinkError::Io { path, error });
         }
         self.written.push(path);

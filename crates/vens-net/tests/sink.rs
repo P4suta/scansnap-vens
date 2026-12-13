@@ -141,6 +141,45 @@ fn each_finished_side_becomes_one_file_with_the_corrected_height() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_short_write_leaves_only_the_completed_side() {
+    const CHILD: &str = "VENS_TEST_LIMITED_WRITER";
+    if env::var_os(CHILD).is_none() {
+        let run = env::current_exe().and_then(|binary| {
+            process::Command::new("sh")
+                .args(["-c", r#"trap '' XFSZ && ulimit -f 1 && exec "$@""#, "limit"])
+                .arg(binary)
+                .args(["--exact", "a_short_write_leaves_only_the_completed_side"])
+                .env(CHILD, "1")
+                .output()
+        });
+        assert!(
+            run.as_ref().is_ok_and(|out| out.status.success()
+                && String::from_utf8_lossy(&out.stdout).contains("1 passed")),
+            "{run:?}"
+        );
+        return;
+    }
+    let result = (|| {
+        let scratch = Scratch::create("short-write").ok()?;
+        let mut sink = DirectorySink::new(scratch.0.clone());
+        assert!(sink.append(0, Side::Front, &IMAGE).is_ok());
+        assert!(sink.finish(0, Side::Front, 9856).is_ok());
+        let mut large = IMAGE.to_vec();
+        large.resize(8192, 0);
+        assert!(sink.append(0, Side::Back, &large).is_ok());
+        assert!(
+            matches!(sink.finish(0, Side::Back, 9856), Err(SinkError::Io {path, ..}) if path == scratch.0.join("sheet-001-back.jpg"))
+        );
+        let front = scratch.0.join("sheet-001-front.jpg");
+        assert_eq!(fs::read(&front).ok()?, corrected());
+        assert_eq!(sink.written(), [front]);
+        Some(fs::read_dir(&scratch.0).ok()?.count())
+    })();
+    assert_eq!(result, Some(1));
+}
+
 #[test]
 fn bytes_that_are_not_an_image_leave_no_file() {
     assert_eq!(refused("refusal").ok(), Some((Some(JpegError::NotJpeg), 0)));
