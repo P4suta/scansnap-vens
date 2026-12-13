@@ -267,7 +267,10 @@ fn a_scan_must_select_the_declared_component_and_baseline_tables() {
     for (offset, value) in [
         (23, 2),
         (24, 0),
+        (24, 0x01),
+        (24, 0x10),
         (24, 0x50),
+        (24, 0x51),
         (24, 0x15),
         (25, 4),
         (29, 7),
