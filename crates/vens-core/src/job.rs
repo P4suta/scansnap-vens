@@ -53,7 +53,7 @@ enum Phase {
     Start,
     NextSheet,
     Read { side: Side, sequence: Sequence },
-    SenseAfterRead { side: Side, sequence: Sequence },
+    SenseAfterRead { side: Side, read: ImageRead },
     SenseAfterNextSheet,
     SenseAfterRefusal,
     PixelSize { side: Side },
@@ -63,7 +63,13 @@ enum Phase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AfterStore {
     NextRead { sequence: Sequence },
-    Sense { sequence: Sequence },
+    Sense,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageRead {
+    Empty(Sequence),
+    Stored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,18 +242,19 @@ impl Job {
         }
     }
 
-    fn after_read_sense(self, data: &[u8], side: Side, sequence: Sequence) -> Step<'static> {
-        let first_read_of_sheet = side == Side::Front && sequence == Sequence::FIRST;
-        match sense::decode(data) {
-            Ok(Condition::EndOfSide) => {
+    fn after_read_sense(self, data: &[u8], side: Side, read: ImageRead) -> Step<'static> {
+        match (sense::decode(data), read) {
+            (Ok(Condition::EndOfSide), _) => {
                 Self { no_data: 0, ..self }.execute(Phase::PixelSize { side })
             }
-            Ok(Condition::NoDataYet) => self.pause_for_data(side, sequence),
-            Ok(Condition::NoPaper) if first_read_of_sheet => {
+            (Ok(Condition::NoDataYet), ImageRead::Empty(sequence)) => {
+                self.pause_for_data(side, sequence)
+            }
+            (Ok(Condition::NoPaper), ImageRead::Empty(Sequence::FIRST)) if side == Side::Front => {
                 self.execute(Phase::EndJob { outcome: Ok(()) })
             }
-            Ok(condition) => self.fail(JobError::Condition(condition)),
-            Err(error) => self.fail(JobError::Sense(error)),
+            (Ok(condition), _) => self.fail(JobError::Condition(condition)),
+            (Err(error), _) => self.fail(JobError::Sense(error)),
         }
     }
 
@@ -296,7 +303,7 @@ impl Job {
                 sequence: Sequence::FIRST,
             }),
             Phase::Read { side, sequence } => self.after_read(data, side, sequence),
-            Phase::SenseAfterRead { side, sequence } => self.after_read_sense(data, side, sequence),
+            Phase::SenseAfterRead { side, read } => self.after_read_sense(data, side, read),
             Phase::SenseAfterNextSheet => self.after_sheet_sense(data),
             Phase::SenseAfterRefusal => self.after_refusal_sense(data),
             Phase::PixelSize { side } => self.after_pixel_size(data, side),
@@ -312,10 +319,13 @@ impl Job {
                     job: Self { no_data: 0, ..self },
                     side,
                     data: chunk.data,
-                    then: AfterStore::Sense { sequence },
+                    then: AfterStore::Sense,
                 }),
                 Ok(_) | Err(ChunkError::Truncated { actual: 0, .. }) => {
-                    self.execute(Phase::SenseAfterRead { side, sequence })
+                    self.execute(Phase::SenseAfterRead {
+                        side,
+                        read: ImageRead::Empty(sequence),
+                    })
                 }
                 Err(error) => self.fail(JobError::Chunk(error)),
             },
@@ -397,9 +407,9 @@ impl<'reply> Storing<'reply> {
     pub fn stored(self) -> Step<'static> {
         match self.then {
             AfterStore::NextRead { sequence } => self.job.next_read(self.side, sequence),
-            AfterStore::Sense { sequence } => self.job.execute(Phase::SenseAfterRead {
+            AfterStore::Sense => self.job.execute(Phase::SenseAfterRead {
                 side: self.side,
-                sequence,
+                read: ImageRead::Stored,
             }),
         }
     }

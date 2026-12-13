@@ -363,6 +363,28 @@ fn a_zero_height_never_finishes_a_side() {
 }
 
 #[test]
+fn sense_cannot_deny_image_data_that_the_scanner_just_sent() {
+    for (bytes, condition) in [
+        (NO_DATA_YET, Condition::NoDataYet),
+        (NO_PAPER, Condition::NoPaper),
+    ] {
+        let replies = with(
+            setup(),
+            &[
+                (GOOD, Vec::new()),
+                (CHECK, [0, 0, 0xFF].to_vec()),
+                (GOOD, sense(bytes)),
+                (GOOD, Vec::new()),
+            ],
+        );
+        assert_eq!(
+            drive(&replies).get(9..),
+            Some([Seen::Op(0xD6), Seen::Failed(JobError::Condition(condition)),].as_slice())
+        );
+    }
+}
+
+#[test]
 fn an_empty_chute_fails_before_the_job_starts() {
     let replies = [
         (GOOD, Vec::new()),
