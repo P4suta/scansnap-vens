@@ -654,10 +654,7 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                 if job.pages.push(page).is_err() {
                     job.lost = job.lost.saturating_add(1);
                 }
-                self.keep(Job {
-                    phase: Phase::Scanning { waiter: None },
-                    ..job
-                });
+                self.keep(job);
                 Effects::none()
             }
             phase @ (Phase::Starting(_)
@@ -820,10 +817,7 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                         Effects::end(responder, id, ending)
                     }
                 };
-                self.keep(Job {
-                    phase: Phase::Finished(ending),
-                    ..job
-                });
+                self.keep(job);
                 effects
             }
             phase @ (Phase::Starting(_) | Phase::Canceled) => {
