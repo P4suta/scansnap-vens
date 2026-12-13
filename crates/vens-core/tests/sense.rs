@@ -8,7 +8,13 @@ const END_OF_MEDIUM: u8 = 0x40;
 
 fn sense(flags_and_key: u8, code: u8, qualifier: u8) -> [u8; LENGTH] {
     let mut data = [0_u8; LENGTH];
-    let fields = [(0, 0x70), (2, flags_and_key), (12, code), (13, qualifier)];
+    let fields = [
+        (0, 0x70),
+        (2, flags_and_key),
+        (7, 10),
+        (12, code),
+        (13, qualifier),
+    ];
     for (offset, value) in fields {
         if let Some(slot) = data.get_mut(offset) {
             *slot = value;
@@ -63,6 +69,23 @@ fn end_of_medium_with_an_error_key_reports_the_error() {
         decode(&sense(END_OF_MEDIUM | 3, 0x80, 0x01)),
         Ok(Condition::PaperJam)
     );
+}
+
+#[test]
+fn only_current_fixed_format_sense_can_end_the_stack() {
+    // SPC-3 sections 4.5.1 and 4.5.3 distinguish the response format from the information validity bit.
+    for response in 0..=u8::MAX {
+        let mut reply = sense(3, 0x80, 3);
+        reply[0] = response;
+        if matches!(response, 0x70 | 0xF0) {
+            assert_eq!(decode(&reply), Ok(Condition::NoPaper));
+        } else {
+            assert_eq!(
+                decode(&reply),
+                Err(SenseError::UnsupportedResponse { byte: response })
+            );
+        }
+    }
 }
 
 #[test]

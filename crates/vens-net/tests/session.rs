@@ -140,7 +140,13 @@ fn empty_chute_status() -> Vec<u8> {
 
 fn sense([flags_and_key, code, qualifier]: [u8; 3]) -> Vec<u8> {
     let mut data = vec![0_u8; 18];
-    for (offset, value) in [(2, flags_and_key), (12, code), (13, qualifier)] {
+    for (offset, value) in [
+        (0, 0xf0),
+        (2, flags_and_key),
+        (7, 10),
+        (12, code),
+        (13, qualifier),
+    ] {
         if let Some(slot) = data.get_mut(offset) {
             *slot = value;
         }

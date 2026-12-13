@@ -137,6 +137,8 @@ const PROOFS: &[Proof] = &[
         "sense::proofs::sense_conditions",
         &[
             "missing qualifier",
+            "deferred fixed sense",
+            "descriptor sense",
             "jam with end flag",
             "minimum end of side",
             "unknown sense details",

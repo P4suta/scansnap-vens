@@ -18,6 +18,15 @@ fn sense_conditions() {
         kani::cover!(length == 13, "missing qualifier");
         return;
     }
+    if !matches!(bytes[0], 0x70 | 0xf0) {
+        assert_eq!(
+            actual,
+            Err(SenseError::UnsupportedResponse { byte: bytes[0] })
+        );
+        kani::cover!(bytes[0] == 0x71, "deferred fixed sense");
+        kani::cover!(bytes[0] == 0x72, "descriptor sense");
+        return;
+    }
     let key = bytes[2] & 15;
     let code = bytes[12];
     let qualifier = bytes[13];

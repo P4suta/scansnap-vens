@@ -4,6 +4,8 @@ mod proofs;
 use crate::wire::field;
 
 const REQUIRED_LENGTH: usize = 14;
+const CURRENT_FIXED: u8 = 0x70;
+const RESPONSE_CODE: u8 = 0x7F;
 const FLAGS_AND_KEY: usize = 2;
 const CODE: usize = 12;
 const QUALIFIER: usize = 13;
@@ -37,11 +39,12 @@ pub enum Condition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SenseError {
     Truncated { expected: usize, actual: usize },
+    UnsupportedResponse { byte: u8 },
 }
 
 /// # Errors
 ///
-/// Refuses sense data that ends before the qualifier at byte 13.
+/// Requires current, fixed-format sense data through the qualifier at byte 13.
 pub fn decode(data: &[u8]) -> Result<Condition, SenseError> {
     let truncated = SenseError::Truncated {
         expected: REQUIRED_LENGTH,
@@ -50,6 +53,10 @@ pub fn decode(data: &[u8]) -> Result<Condition, SenseError> {
     let [flags_and_key] = field(data, FLAGS_AND_KEY).ok_or(truncated)?;
     let [code] = field(data, CODE).ok_or(truncated)?;
     let [qualifier] = field(data, QUALIFIER).ok_or(truncated)?;
+    let [byte] = field(data, 0).ok_or(truncated)?;
+    if byte & RESPONSE_CODE != CURRENT_FIXED {
+        return Err(SenseError::UnsupportedResponse { byte });
+    }
     let key = flags_and_key & KEY_MASK;
     let end_of_medium = flags_and_key & END_OF_MEDIUM != 0;
     Ok(match (key, code, qualifier) {

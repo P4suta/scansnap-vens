@@ -202,7 +202,7 @@ fn no_data_limit() {
         panic!("missing sense request");
     };
     assert_eq!(sense.job.busy, 0);
-    let no_data = [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x13];
+    let no_data = [0xf0, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 0x13];
     let step = sense.replied(ScsiStatus::Good, &no_data);
     if count < 100 {
         let Step::Pause(delay) = step else {
@@ -435,7 +435,7 @@ fn job_cleanup() {
         };
         sense.replied(
             ScsiStatus::Good,
-            &[0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 3],
+            &[0xf0, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 3],
         )
     };
     let Step::Execute(mut end) = end else {
@@ -469,7 +469,7 @@ fn job_cleanup() {
         assert_eq!(sense.job.busy, 0);
         sense.replied(
             ScsiStatus::Good,
-            &[0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 1],
+            &[0xf0, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 1],
         )
     } else {
         result
@@ -662,6 +662,8 @@ fn sheet_end() {
     assert_eq!(sense.job.phase, Phase::SenseAfterNextSheet);
     let qualifier: u8 = kani::any();
     let mut data = [0; 14];
+    data[0] = 0xf0;
+    data[7] = 6;
     data[2] = 3;
     data[12] = 0x80;
     data[13] = qualifier;
@@ -719,6 +721,8 @@ fn side_completion() {
         panic!("missing sense after final chunk");
     };
     let mut end = [0; 14];
+    end[0] = 0xf0;
+    end[7] = 6;
     end[2] = 0x40;
     let Step::Execute(size) = sense.replied(ScsiStatus::Good, &end) else {
         panic!("missing dimension request");
