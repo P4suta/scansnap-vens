@@ -690,26 +690,55 @@ impl Proof {
     }
 
     fn complete(&self, log: &str) -> bool {
-        let checking = format!("Checking harness {}...", self.harness);
-        let count = self.covers.len();
-        let covered = format!("** {count} of {count} cover properties satisfied");
         let mut lines = log.lines().map(str::trim);
+        let mut checks = 0_usize;
+        let mut unreachable = 0_usize;
         let mut satisfied = Vec::new();
+        let mut summaries = Vec::new();
         while let Some(line) = lines.next() {
-            if line == "- Status: SATISFIED" {
-                satisfied.push(lines.next().unwrap_or_default());
+            if let Some(status) = line.strip_prefix("- Status:") {
+                match status.trim() {
+                    "SUCCESS" => checks = checks.saturating_add(1),
+                    "UNREACHABLE" => unreachable = unreachable.saturating_add(1),
+                    "SATISFIED" => satisfied.push(lines.next().unwrap_or_default()),
+                    _ => return false,
+                }
+            } else if line.starts_with("Checking harness ")
+                || line.starts_with("** ")
+                || line.starts_with("VERIFICATION:-")
+                || line.starts_with("Complete - ")
+            {
+                summaries.push(line);
             }
         }
-        satisfied.len() == count
-            && self
-                .covers
-                .iter()
-                .all(|label| satisfied.contains(&format!("- Description: \"{label}\"").as_str()))
-            && log.lines().any(|line| line == checking)
-            && log.lines().any(|line| line.trim() == covered)
-            && log.lines().any(|line| line == "VERIFICATION:- SUCCESSFUL")
-            && log.lines().last()
-                == Some("Complete - 1 successfully verified harnesses, 0 failures, 1 total.")
+        let total = checks.saturating_add(unreachable);
+        let assertions = if unreachable == 0 {
+            format!("** 0 of {total} failed")
+        } else {
+            format!("** 0 of {total} failed ({unreachable} unreachable)")
+        };
+        let count = self.covers.len();
+        let completed = "Complete - 1 successfully verified harnesses, 0 failures, 1 total.";
+        let mut expected: Vec<_> = self
+            .covers
+            .iter()
+            .map(|label| format!("- Description: \"{label}\""))
+            .collect();
+        expected.sort_unstable();
+        expected.dedup();
+        satisfied.sort_unstable();
+        checks != 0
+            && expected.len() == count
+            && satisfied == expected
+            && summaries
+                == [
+                    format!("Checking harness {}...", self.harness),
+                    assertions,
+                    format!("** {count} of {count} cover properties satisfied"),
+                    String::from("VERIFICATION:- SUCCESSFUL"),
+                    String::from(completed),
+                ]
+            && log.lines().last() == Some(completed)
     }
 
     pub(super) fn check(&self, image: &Image) -> io::Result<()> {

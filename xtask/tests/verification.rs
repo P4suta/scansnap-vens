@@ -9,12 +9,15 @@ use std::{
 use tempfile::TempDir;
 
 const REPORT: &str = r#"Checking harness scan::proofs::page_cycle...
+ - Status: SUCCESS
+ - Description: "page identifier"
  - Status: SATISFIED
  - Description: "last page"
  - Status: SATISFIED
  - Description: "page wrap"
  - Status: SATISFIED
  - Description: "sheet wrap"
+ ** 0 of 1 failed
  ** 3 of 3 cover properties satisfied
 VERIFICATION:- SUCCESSFUL
 Complete - 1 successfully verified harnesses, 0 failures, 1 total."#;
@@ -139,6 +142,30 @@ fn a_successful_exit_cannot_hide_an_unreachable_cover() {
 }
 
 #[test]
+fn a_success_summary_cannot_hide_a_conflicting_or_incomplete_proof() {
+    for log in [
+        REPORT.replace("- Status: SUCCESS", "- Status: FAILURE"),
+        REPORT.replace("- Status: SUCCESS", "- Status: UNDETERMINED"),
+        REPORT.replace("- Status: SUCCESS", "- Status: UNREACHABLE"),
+        REPORT.replace("- Status: SUCCESS", "- Status: SUCCESS\n- Status:FAILURE"),
+        REPORT.replace("last page", "page wrap"),
+        REPORT.replace("0 of 1 failed", "0 of 2 failed"),
+        REPORT.replace(" ** 0 of 1 failed\n", ""),
+        REPORT.replace("page identifier", "page identifier\n ** 1 of 1 failed"),
+        format!("VERIFICATION:- FAILED\n{REPORT}"),
+        format!("Checking harness another...\n{REPORT}"),
+        format!("{REPORT}\n{REPORT}"),
+    ] {
+        let result = Fixture::new().and_then(|fixture| fixture.proof(&log));
+        assert_eq!(
+            result.ok().map(|output| output.status.success()),
+            Some(false),
+            "{log}"
+        );
+    }
+}
+
+#[test]
 fn only_a_clean_candidate_reaches_the_workspace_check() {
     for status in ["M  Cargo.lock\n", " M justfile\n", "?? unexpected.rs\n"] {
         assert_eq!(
@@ -201,7 +228,13 @@ fn only_matching_completed_proofs_survive_a_restart() {
         let first = fixture.proof(REPORT)?;
         let repeated = fixture.proof("")?;
         let changed = fixture.proof_for("", "2")?;
-        let retried = fixture.proof_for(REPORT, "2")?;
+        let with_skipped_checks = REPORT
+            .replace(
+                "- Status: SUCCESS",
+                "- Status: UNREACHABLE\n - Status: SUCCESS",
+            )
+            .replace("0 of 1 failed", "0 of 2 failed (1 unreachable)");
+        let retried = fixture.proof_for(&with_skipped_checks, "2")?;
         Ok([first, repeated, changed, retried].map(|out| out.status.success()))
     });
     assert_eq!(result.ok(), Some([true, true, false, true]));
