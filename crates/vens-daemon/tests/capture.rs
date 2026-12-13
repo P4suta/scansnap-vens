@@ -255,11 +255,85 @@ fn long_stack(sheets: u8) -> Option<Vec<trace::Event>> {
     Some(stack)
 }
 
+fn over_limit_stack() -> Option<Vec<trace::Event>> {
+    let mut events = long_stack(129)?;
+    let mut commands = events.iter().enumerate().filter(|(_, event)| {
+        event.channel == trace::Channel::Command && event.direction == trace::Direction::Sent
+    });
+    let (measurement, _) = commands
+        .by_ref()
+        .filter(|(_, event)| event.bytes.get(48..51) == Some(&[0x28, 0, 0x80]))
+        .nth(256)?;
+    let (end, _) = commands.find(|(_, event)| event.bytes.get(48) == Some(&0xd6))?;
+    events.drain(measurement..end);
+    Some(events)
+}
+
+#[test]
+fn the_first_side_over_the_limit_gets_a_diagnosis_and_no_measurement() {
+    use vens_core::{Ipv4Address, MacAddress, Port, control::LocalTime};
+    use vens_emulator::{
+        redact::{HOST_ADDRESS, HOST_MAC, TRIGGER_PORT},
+        replay::Replay,
+        session::Pauses,
+    };
+    use vens_net::{
+        channel::CommandChannel,
+        control::ControlChannel,
+        keepalive::Idle,
+        scan::ScanError,
+        session::{Host, JobFailure, SessionError, scan_once},
+    };
+
+    let observed = (|| {
+        let events = over_limit_stack()?;
+        let host = Host {
+            mac: MacAddress::new(HOST_MAC),
+            address: Ipv4Address::new(HOST_ADDRESS),
+            trigger_port: Port::new(TRIGGER_PORT),
+            time: LocalTime::new(2026, 1, 1, 0, 0, 0)?,
+        };
+        let mut command = CommandChannel::open(
+            Replay::new(&events, trace::Channel::Command),
+            host.mac,
+            host.address,
+        )
+        .ok()?;
+        let mut control =
+            ControlChannel::open(Replay::new(&events, trace::Channel::Control)).ok()?;
+        let outcome = scan_once(
+            &mut command,
+            &mut control,
+            &mut Idle,
+            host,
+            &mut Pauses::default(),
+            &mut Pdf::default(),
+            &mut [0; 256],
+        );
+        Some((
+            outcome,
+            command.into_stream().finished(),
+            control.into_stream().finished(),
+        ))
+    })();
+    assert_eq!(
+        observed,
+        Some((
+            Err(SessionError::Job(JobFailure::Scan {
+                failure: ScanError::Sink(CaptureError::Limit),
+                release: Ok(()),
+            })),
+            true,
+            true
+        ))
+    );
+}
+
 #[test]
 fn a_stack_over_the_capture_limit_needs_smaller_batches() {
     let exact = long_stack(128).and_then(button_capture);
     assert!(exact.is_some_and(|(_, count)| count == 1));
-    let over = long_stack(129).and_then(button_capture);
+    let over = over_limit_stack().and_then(button_capture);
     assert!(over.is_some_and(|(lines, count)| {
         let message = lines.join("\n");
         assert_eq!(count, 0);
