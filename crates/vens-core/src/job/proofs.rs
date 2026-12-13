@@ -216,3 +216,68 @@ fn no_data_limit() {
     kani::cover!(count == 99, "last data retry");
     kani::cover!(count == 100, "data limit");
 }
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn sheet_order() {
+    use super::{Finishing, NonZeroU16, Sequence};
+
+    let job = Job {
+        phase: Phase::NextSheet,
+        ..read().job
+    };
+    let Step::Execute(front) = (Awaiting { job }).replied(ScsiStatus::Good, &[]) else {
+        panic!("missing front command");
+    };
+    assert_eq!(
+        front.job,
+        Job {
+            phase: Phase::Read {
+                side: Side::Front,
+                sequence: Sequence::FIRST
+            },
+            ..job
+        }
+    );
+
+    let finish = |side| Finishing {
+        job: Job {
+            phase: Phase::PixelSize { side },
+            ..job
+        },
+        side,
+        height: NonZeroU16::MIN,
+    };
+    let Step::Execute(back) = finish(Side::Front).finished() else {
+        panic!("missing back command");
+    };
+    assert_eq!(
+        back.job,
+        Job {
+            phase: Phase::Read {
+                side: Side::Back,
+                sequence: Sequence::FIRST
+            },
+            ..job
+        }
+    );
+
+    let Step::Execute(next) = finish(Side::Back).finished() else {
+        panic!("missing sheet command");
+    };
+    let sheets = if job.sheets == u32::MAX {
+        u32::MAX
+    } else {
+        job.sheets + 1
+    };
+    assert_eq!(
+        next.job,
+        Job {
+            sheet: job.sheet.next(),
+            sheets,
+            ..job
+        }
+    );
+    kani::cover!(job.sheets == 0 && sheets == 1, "first sheet");
+    kani::cover!(job.sheets == u32::MAX, "saturated sheet count");
+}
