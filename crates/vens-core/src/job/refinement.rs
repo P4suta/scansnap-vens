@@ -279,7 +279,7 @@ fn image_identifiers() {
 }
 
 // The identifier proof establishes that precisely these replies reach storage.
-// Check rejection separately so witnesses for a full buffer fit in the verification container.
+// A separate proof keeps the full buffer cases within the memory limit.
 #[kani::proof]
 #[kani::solver(minisat)]
 #[kani::unwind(7)]

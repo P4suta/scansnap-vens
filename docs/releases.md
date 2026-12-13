@@ -67,7 +67,7 @@ The end command starts with a fresh retry budget and retains any previous job er
 After a rejected image with `CHECK CONDITION`, the host can request sense data, end the job, and request sense data about the end command.
 The independent cleanup proof bounds the sequence at 303 command attempts, including up to 100 retries per command.
 The driver proof checks the commands, the retry counters, and the original error at each transition.
-It checks every `JobError` value, including the details of the failure, even when the driver cannot enter a particular cleanup phase with that error.
+It covers every `JobError` value and its fields, including errors that can't arise in a given phase.
 If storage rejects a fragment or a measured side, the driver must preserve the sheet position and start cleanup.
 The [network tests](../crates/vens-net/tests/scan.rs) disconnect the scanner at each step after a failed append and check that the caller receives the storage error.
 The bound assumes that each operation returns.
