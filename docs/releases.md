@@ -12,10 +12,62 @@ Run [Verify release App access](https://github.com/P4suta/scansnap-vens/actions/
 Replace the environment's `DOPPLER_TOKEN` before the Service Token expires, and run the access check again.
 Revoke the old Service Token after the access check passes.
 
-## Build the candidate
+## Verify the candidate locally
 
 Select the product version from the merged proposal and its full commit SHA.
 The build accepts a commit in the history of protected `main`.
+Set `version` and `source_sha` to the selected values.
+Check out the commit in a clean working tree and run the [local scan checks](adr/verify-scan-integrity-locally-before-release.md) before dispatching the build.
+
+```sh
+mise x -- just verify-candidate "$source_sha"
+```
+
+The command checks that `HEAD` matches the full SHA and that the index and working tree are clean, including untracked files.
+It repeats both checks after the workspace checks and at the end.
+During development, `mise x -- just verify-local` runs the same sequence without the Git checks.
+Routine continuous integration runs `mise x -- just check`, which includes the fast regressions with redacted scanner recordings and virtual clocks.
+
+Use Docker with Buildx and Linux containers on Arm64 or x86-64.
+The [verification image](../verification/scan/Dockerfile) pins Rust, Kani 0.68.0, and cargo-mutants 27.1.0.
+The first build downloads the tools and locked dependencies.
+After the workspace checks, the runner starts one container at a time without network access.
+Each container has limits of two CPUs, 2 GiB of memory, and 900 seconds.
+
+The [Kani proofs](../xtask/src/verification/proof.rs) check page wraparound, sequence exhaustion, image identifiers, both 100-retry limits, duplex order, and sheet counts.
+The identifier proof covers empty replies, short prefixes, complete prefixes, and a one-byte payload.
+The [transfer proofs](../crates/vens-escl/src/bridge/transfer/proofs.rs) cover up to six operations after reservation with two queue slots.
+The first three operations establish agreement with an independent queue model.
+The next three start from any state that satisfies the agreement and count bounds.
+The proofs check successful write counts and retry order.
+Kani must reach each named boundary case and pass its loop unwinding checks.
+An exhaustive test then compares the bridge with the model through 12 operations for both simplex and duplex jobs.
+
+Finally, [cargo-mutants](../xtask/src/verification/mutations.rs) changes the read, storage, and transfer paths in groups of up to 20 mutations.
+Each group runs tests from the scanner libraries, both commands, and the emulator.
+Missing targets, surviving mutations, timeouts, and incomplete results fail local verification.
+Mutations that fail to compile count as unviable.
+Each target needs at least one caught mutation.
+
+To investigate a failure, run `mise x -- just prove` or `mise x -- just mutants` for the full stage.
+Pass a proof name or source file to narrow the run.
+A filename such as `job.rs` selects every matching target.
+Use a repository path to select one file.
+
+```sh
+mise x -- just prove image_identifiers
+mise x -- just mutants bridge.rs
+mise x -- just mutants crates/vens-net/src/scan.rs
+```
+
+After an interruption, rerun the full candidate command.
+The runner validates each log in `target/scan-verification` for the current image digest.
+Changes to the source, tests, tools, or settings in the image change its digest.
+The runner repeats missing or incomplete checks and reuses matching results.
+
+## Build the candidate
+
+After local verification passes, use the same commit and version for the hosted build.
 Dispatch [Build release candidate](https://github.com/P4suta/scansnap-vens/actions/workflows/build-release-candidate.yml) on `main` with both values.
 
 ```sh
