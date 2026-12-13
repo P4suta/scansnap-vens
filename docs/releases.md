@@ -39,6 +39,8 @@ Each container has limits of two CPUs, 2 GiB of memory, and 900 seconds.
 The [scan rules](scan-rules.md) distinguish the recorded behavior from host policy.
 The `scan-specification` package checks the rules and recordings without a dependency on the driver.
 The [rule proofs](../crates/vens-core/src/job/specification/proofs.rs) require exactly one applicable rule for the feed sensors, image reads, sense data, recovery, page height, and job end.
+The diagnosis proof covers the initial status request without a reservation and all ten operations during a reservation.
+It checks that the host never asks for sense data about a failed sense request.
 The selector proof covers every pattern of matches in tables of three, four, five, and nine rules, even when two rules give the same result.
 The settings proof requires a unique 32-byte pre-read payload and a unique 80-byte parameter payload under the [request rules](../crates/vens-core/src/job/specification/requests.rs).
 The [command proofs](../crates/vens-core/src/job/specification/frames.rs) compare the decoder with the required byte layout for all ten operations.
@@ -65,6 +67,8 @@ The end command starts with a fresh retry budget and retains any previous job er
 After a rejected image with `CHECK CONDITION`, the host can request sense data, end the job, and request sense data about the end command.
 The independent cleanup proof bounds the sequence at 303 command attempts, including up to 100 retries per command.
 The driver proof checks the commands, the retry counters, and the original error at each transition.
+If storage rejects a fragment or a measured side, the driver must preserve the sheet position and start cleanup.
+The [network tests](../crates/vens-net/tests/scan.rs) disconnect the scanner at each step after a failed append and check that the caller receives the storage error.
 The bound assumes that each operation returns.
 The identifier proof varies the reply length from zero to 3,145,792 bytes, the two prefix bytes, and the first payload byte.
 It checks the start address and length of the data that the job passes to storage.

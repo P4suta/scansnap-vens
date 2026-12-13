@@ -40,6 +40,10 @@ The exit sensor alone can't establish that a sheet is present.
 The eight bytes at status offset 32 identify the registered host.
 Eight `FF` bytes mean that no ID is available.
 The ID at discovery offset 124 identifies the last host to reserve the scanner and can differ from the registered ID.
+[Section 7.3](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L565-L572) permits a status request before reservation but reports that a sense request closes the connection.
+If the scanner returns `CHECK CONDITION` on the first status request, the host reports the refusal without sending another command.
+After reservation, the same response to the same command requires `REQUEST SENSE`.
+
 [Sections 5.3 and 5.4](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L421-L469) distinguish normal scanning from registration and forced release.
 The host requests a 30-second reservation in mode 0, supplies the registered ID and trigger port, and uses Coordinated Universal Time with a zero offset.
 It leaves the force flag clear on release.
@@ -119,6 +123,11 @@ The host preserves the first failure even if the connection drops during cleanup
 It never issues a second end command in response to the diagnosis.
 If a sense request itself returns `CHECK CONDITION`, the host stops asking for diagnostics on that command.
 
+If the destination can't store a fragment or save a completed image, the host stops reading.
+It requests any outstanding sense data before sending the end command.
+Ending a failed job without another feed request is host policy.
+Neither a successful diagnosis nor a connection failure during cleanup can replace the storage error.
+
 [Section 8.6](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L720-L741) describes how stopping a job can leave sheets in the path or eject unscanned sheets.
 Use the saved images and the original stack to decide which sheets to reload.
 
@@ -157,6 +166,8 @@ Run `mise x -- just prove scan-specification` to prove the [rules](../crates/ven
 For every input in scope, exactly one predicate must hold.
 Two matching predicates fail even when both choose the same action.
 An independent bit count checks the selector for all combinations of matching predicates in each table size.
+The diagnosis proof checks when the reservation and command permit a sense request.
+It also checks that the image, end, and cleanup rules agree on when to request one.
 Run `mise x -- just prove` to include the [driver comparison](../crates/vens-core/src/job/refinement.rs).
 The comparison checks the requested operation, stored data, retry state, and next side.
 A decreasing integer bounds the transitions within a side if each command, wait, and storage operation returns.
