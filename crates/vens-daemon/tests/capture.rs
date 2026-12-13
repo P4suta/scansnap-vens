@@ -256,17 +256,7 @@ fn long_stack(sheets: u8) -> Option<Vec<trace::Event>> {
 }
 
 fn over_limit_stack() -> Option<Vec<trace::Event>> {
-    let mut events = long_stack(129)?;
-    let mut commands = events.iter().enumerate().filter(|(_, event)| {
-        event.channel == trace::Channel::Command && event.direction == trace::Direction::Sent
-    });
-    let (measurement, _) = commands
-        .by_ref()
-        .filter(|(_, event)| event.bytes.get(48..51) == Some(&[0x28, 0, 0x80]))
-        .nth(256)?;
-    let (end, _) = commands.find(|(_, event)| event.bytes.get(48) == Some(&0xd6))?;
-    events.drain(measurement..end);
-    Some(events)
+    vens_emulator::reject_fragment(long_stack(129)?, 256)
 }
 
 #[test]
