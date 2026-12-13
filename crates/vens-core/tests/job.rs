@@ -651,6 +651,25 @@ fn stored_image_bytes_restore_the_data_retry_budget() {
 }
 
 #[test]
+fn check_condition_gives_request_sense_its_own_busy_retries() {
+    let mut replies = with(setup(), &[(GOOD, Vec::new())]);
+    replies.extend(busy_replies(100));
+    replies.extend([
+        (CHECK, Vec::new()),
+        (ScsiStatus::Busy, Vec::new()),
+        (GOOD, sense(JAM)),
+        (GOOD, Vec::new()),
+    ]);
+    assert!(drive(&replies).ends_with(&[
+        Seen::Op(0x03),
+        Seen::Pause(Pause::Busy),
+        Seen::Op(0x03),
+        Seen::Op(0xD6),
+        Seen::Failed(JobError::Condition(Condition::PaperJam)),
+    ]));
+}
+
+#[test]
 fn a_scanner_that_never_has_data_exhausts_the_retries() {
     let mut replies = with(setup(), &[(GOOD, Vec::new())]);
     for _ in 0..200 {
