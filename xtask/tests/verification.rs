@@ -90,10 +90,27 @@ fn a_successful_exit_cannot_hide_an_unreachable_cover() {
     );
 }
 
+#[test]
+fn only_a_clean_candidate_reaches_the_workspace_check() {
+    for status in ["M  Cargo.lock\n", " M justfile\n", "?? unexpected.rs\n"] {
+        assert_eq!(
+            candidate(SOURCE, status).ok().as_deref(),
+            Some("candidate requires a clean checkout\n")
+        );
+    }
+    assert_eq!(
+        candidate(SOURCE, "").ok().as_deref(),
+        Some("cargo fmt --all -- --check failed with exit code 19\n")
+    );
+}
+
 const SOURCE: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn candidate(source: &str, status: &str) -> io::Result<String> {
     let fixture = Fixture::new()?;
+    let cargo = fixture.0.path().join("cargo");
+    fs::write(&cargo, "#!/bin/sh\nexit 19\n")?;
+    fs::set_permissions(cargo, fs::Permissions::from_mode(0o700))?;
     let git = fixture.0.path().join("git");
     fs::write(
         &git,

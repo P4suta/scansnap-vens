@@ -135,6 +135,15 @@ pub(crate) fn check_source(candidate: Option<&str>) -> io::Result<()> {
             "candidate must match the full HEAD commit",
         ));
     }
+    let status = output(Command::new("git").args([
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ]))?;
+    if !status.is_empty() {
+        return Err(io::Error::other("candidate requires a clean checkout"));
+    }
     Ok(())
 }
 
