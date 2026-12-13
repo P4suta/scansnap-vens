@@ -326,6 +326,33 @@ fn one_sheet_reaches_the_sink_as_two_finished_sides() {
 }
 
 #[test]
+fn each_chunk_reaches_the_sink_with_its_sheet_number_and_side() {
+    let stored = scan(&stack(3), None).map(|(_, _, pages)| {
+        pages
+            .into_iter()
+            .filter_map(|event| match event {
+                Page::Append(sheet, side, _) => Some((sheet, side)),
+                Page::Finish(..) => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        stored.as_deref(),
+        Some(
+            [
+                (0, Side::Front),
+                (0, Side::Back),
+                (1, Side::Front),
+                (1, Side::Back),
+                (2, Side::Front),
+                (2, Side::Back),
+            ]
+            .as_slice()
+        )
+    );
+}
+
+#[test]
 fn a_job_failure_is_reported_after_the_job_ends() {
     let mut replies = setup();
     replies.extend([
