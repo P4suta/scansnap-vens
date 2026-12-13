@@ -274,6 +274,17 @@ fn delete_during_transfer() {
     kani::cover!(returned.is_some(), "late failure after deletion");
 }
 
+fn any_fault() -> crate::bridge::Fault {
+    use crate::bridge::Fault;
+
+    match kani::any::<u8>() {
+        0 => Fault::Jam,
+        1 => Fault::DoubleFeed,
+        2 => Fault::Scanner,
+        _ => Fault::Lost,
+    }
+}
+
 #[kani::proof]
 #[kani::unwind(17)]
 fn drain_before_end() {
@@ -301,11 +312,10 @@ fn drain_before_end() {
             )
             .0;
     }
-    let jammed: bool = kani::any();
-    let ending = if jammed {
-        Ending::Failed(Fault::Jam)
-    } else {
+    let ending = if kani::any() {
         Ending::Completed
+    } else {
+        Ending::Failed(any_fault())
     };
     bridge = bridge.handle(Input::Finished(ending), NOW).0;
     for (index, expected) in pages.into_iter().enumerate() {
@@ -329,8 +339,11 @@ fn drain_before_end() {
     };
     assert_eq!((job.images_completed, job.images_to_transfer), (2, 0));
     let (_, effects) = bridge.handle(request(Request::NextDocument(id)), NOW);
-    if jammed || overflow {
-        let fault = if jammed { Fault::Jam } else { Fault::Lost };
+    let expected = match ending {
+        Ending::Failed(fault) => Some(fault),
+        Ending::Completed => overflow.then_some(Fault::Lost),
+    };
+    if let Some(fault) = expected {
         assert_eq!(job.state, JobState::Aborted);
         assert!(
             matches!(effects.0, [Some(Effect::Observation { id: terminal, observation: Observation::Fault(actual), .. }), None]
@@ -349,19 +362,34 @@ fn drain_before_end() {
             ]
         ));
     }
-    kani::cover!(jammed && overflow, "scanner fault takes precedence");
-    kani::cover!(!jammed && overflow, "lost page aborts after drain");
+    let success = ending == Ending::Completed;
     kani::cover!(
-        !jammed && !overflow && pages[0] != pages[1],
+        ending == Ending::Failed(Fault::DoubleFeed) && overflow,
+        "overlap after a gap"
+    );
+    kani::cover!(
+        ending == Ending::Failed(Fault::Scanner) && overflow,
+        "scanner failure after a gap"
+    );
+    kani::cover!(
+        ending == Ending::Failed(Fault::Jam) && overflow,
+        "scanner fault takes precedence"
+    );
+    kani::cover!(success && overflow, "lost page aborts after drain");
+    kani::cover!(
+        success && !overflow && pages[0] != pages[1],
         "completed after drain"
     );
 }
 
-#[kani::proof]
-#[kani::unwind(17)]
-fn waiting_readers() {
+fn latest_reader() -> (
+    crate::bridge::Bridge<u8, u8, 2>,
+    crate::bridge::Uuid,
+    u8,
+    u8,
+) {
     use super::NOW;
-    use crate::bridge::{Bridge, Fault, Observation, Unavailable, Uuid};
+    use crate::bridge::{Bridge, Unavailable, Uuid};
     use crate::settings::{Requested, accept};
 
     let reader: u8 = kani::any();
@@ -369,12 +397,6 @@ fn waiting_readers() {
     let client: u8 = kani::any();
     kani::assume(reader != older && reader != client && older != client);
     let input = |responder, request| Input::Request { request, responder };
-    let reply = |responder, response| {
-        Some(Effect::Reply {
-            responder,
-            response,
-        })
-    };
     let bridge = Bridge::<u8, u8, 2>::new(Uuid::from_bytes([0; 16]), [1; 16]);
     let create = Request::CreateJob(accept(&Requested::default()));
     let (bridge, _) = bridge.handle(input(client, create), NOW);
@@ -398,7 +420,10 @@ fn waiting_readers() {
     assert_eq!(
         displaced.0,
         [
-            reply(older, Response::Unavailable(Unavailable::Superseded)),
+            Some(Effect::Reply {
+                responder: older,
+                response: Response::Unavailable(Unavailable::Superseded)
+            }),
             None
         ]
     );
@@ -410,50 +435,78 @@ fn waiting_readers() {
         NOW,
     );
     assert_eq!(skipped.0, [None, None]);
+    (bridge, id, reader, client)
+}
 
+#[kani::proof]
+#[kani::unwind(17)]
+fn waiting_readers() {
+    use super::NOW;
+    let (bridge, id, reader, client) = latest_reader();
     let page = kani::any();
     let event: u8 = kani::any();
-    let not_found = reply(reader, Response::NotFound);
-    let (input, expected) = match event {
-        0 => (
-            Input::Page {
-                side: Side::Front,
-                page,
-            },
-            [
-                Some(Effect::Transfer {
-                    responder: reader,
-                    id,
-                    page,
-                }),
-                None,
-            ],
-        ),
-        1 => (
-            input(client, Request::DeleteJob(id)),
-            [reply(client, Response::Deleted), not_found],
-        ),
-        2 => (
-            Input::Finished(Ending::Failed(Fault::Jam)),
-            [
-                Some(Effect::Observation {
-                    responder: reader,
-                    id,
-                    observation: Observation::Fault(Fault::Jam),
-                }),
-                None,
-            ],
-        ),
-        3 => (Input::Abandoned, [not_found, None]),
-        _ => (Input::Finished(Ending::Completed), [not_found, None]),
+    let input = match event {
+        0 => Input::Page {
+            side: Side::Front,
+            page,
+        },
+        1 => Input::Request {
+            responder: client,
+            request: Request::DeleteJob(id),
+        },
+        2 => Input::Abandoned,
+        _ => Input::Finished(Ending::Completed),
     };
     let (bridge, effects) = bridge.handle(input, NOW);
-    assert_eq!(effects.0, expected);
+    let not_found = Some(Effect::Reply {
+        responder: reader,
+        response: Response::NotFound,
+    });
+    match event {
+        0 => assert!(
+            matches!(effects.0, [Some(Effect::Transfer { responder, id: job, page: data }), None]
+         if responder == reader && job == id && data == page)
+        ),
+        1 => assert_eq!(
+            effects.0,
+            [
+                Some(Effect::Reply {
+                    responder: client,
+                    response: Response::Deleted
+                }),
+                not_found
+            ]
+        ),
+        _ => assert_eq!(effects.0, [not_found, None]),
+    }
     let (_, after) = bridge.handle(Input::Finished(Ending::Completed), NOW);
     assert_eq!(after.0, [None, None]);
     kani::cover!(event == 0, "front reaches latest reader");
     kani::cover!(event == 1, "deletion answers latest reader");
-    kani::cover!(event == 2, "fault reaches latest reader");
-    kani::cover!(event == 3, "abandoned request answered");
-    kani::cover!(event > 3, "end reaches latest reader");
+    kani::cover!(event == 2, "abandoned request answered");
+    kani::cover!(event > 2, "end reaches latest reader");
+}
+
+#[kani::proof]
+#[kani::unwind(17)]
+fn waiting_fault() {
+    use super::NOW;
+    use crate::bridge::{Fault, Observation};
+
+    let (bridge, id, reader, _) = latest_reader();
+    let fault = any_fault();
+    let (bridge, effects) = bridge.handle(Input::Finished(Ending::Failed(fault)), NOW);
+    assert!(
+        matches!(effects.0, [Some(Effect::Observation {responder, id: job, observation: Observation::Fault(actual)}), None]
+        if responder == reader && job == id && actual == fault)
+    );
+    let (_, after) = bridge.handle(Input::Finished(Ending::Completed), NOW);
+    assert_eq!(after.0, [None, None]);
+    kani::cover!(fault == Fault::Jam, "fault reaches latest reader");
+    kani::cover!(fault == Fault::DoubleFeed, "overlap reaches latest reader");
+    kani::cover!(
+        fault == Fault::Scanner,
+        "scan failure reaches latest reader"
+    );
+    kani::cover!(fault == Fault::Lost, "gap reaches latest reader");
 }

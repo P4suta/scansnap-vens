@@ -1511,33 +1511,40 @@ fn a_free_slot_after_a_lost_page_cannot_turn_a_back_into_the_missing_front() {
 
 #[test]
 fn a_full_queue_drops_the_page_and_fails_the_job_after_the_kept_pages() {
-    let log = started::<2>(duplex()).map(|(bridge, id)| {
-        feed(
-            bridge,
-            [
-                (2, page(Side::Front, "1")),
-                (3, page(Side::Back, "2")),
-                (4, page(Side::Front, "3")),
-                (5, Input::Finished(Ending::Completed)),
-                (6, request(Request::NextDocument(id), "a")),
-                (7, request(Request::NextDocument(id), "b")),
-                (8, request(Request::NextDocument(id), "c")),
-            ],
-        )
-        .1
-        .split_off(4)
-    });
-    assert_eq!(
-        log,
-        Some(
-            [
-                reply("a", Response::Page("1")),
-                reply("b", Response::Page("2")),
-                reply("c", Response::Conflict(Conflict::Failed(Fault::Lost))),
-            ]
-            .to_vec()
-        )
-    );
+    for (ending, expected) in [
+        (Ending::Completed, Fault::Lost),
+        (Ending::Failed(Fault::Jam), Fault::Jam),
+        (Ending::Failed(Fault::DoubleFeed), Fault::DoubleFeed),
+        (Ending::Failed(Fault::Scanner), Fault::Scanner),
+    ] {
+        let log = started::<2>(duplex()).map(|(bridge, id)| {
+            feed(
+                bridge,
+                [
+                    (2, page(Side::Front, "1")),
+                    (3, page(Side::Back, "2")),
+                    (4, page(Side::Front, "3")),
+                    (5, Input::Finished(ending)),
+                    (6, request(Request::NextDocument(id), "a")),
+                    (7, request(Request::NextDocument(id), "b")),
+                    (8, request(Request::NextDocument(id), "c")),
+                ],
+            )
+            .1
+            .split_off(4)
+        });
+        assert_eq!(
+            log,
+            Some(
+                [
+                    reply("a", Response::Page("1")),
+                    reply("b", Response::Page("2")),
+                    reply("c", Response::Conflict(Conflict::Failed(expected))),
+                ]
+                .to_vec()
+            )
+        );
+    }
 }
 
 #[test]

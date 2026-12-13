@@ -472,9 +472,17 @@ const PROOFS: &[Proof] = &[
         &[
             "front reaches latest reader",
             "deletion answers latest reader",
-            "fault reaches latest reader",
             "abandoned request answered",
             "end reaches latest reader",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::lifecycle::waiting_fault",
+        &[
+            "fault reaches latest reader",
+            "overlap reaches latest reader",
+            "scan failure reaches latest reader",
+            "gap reaches latest reader",
         ],
     ),
     Proof::bridge(
@@ -485,6 +493,8 @@ const PROOFS: &[Proof] = &[
         "bridge::transfer::lifecycle::drain_before_end",
         &[
             "scanner fault takes precedence",
+            "overlap after a gap",
+            "scanner failure after a gap",
             "lost page aborts after drain",
             "completed after drain",
         ],
