@@ -1,6 +1,7 @@
+use vens_core::scan::Side;
 use vens_daemon::capture::Pdf;
 use vens_emulator::network::FixtureNetwork;
-use vens_net::{host::DirectorySink, operation, trace};
+use vens_net::{host::DirectorySink, operation, scan::PageSink, trace};
 
 fn object(pdf: &str, reference: u32) -> Option<&str> {
     let (_, start) = pdf.split_once(&format!("\n{reference} 0 obj\n"))?;
@@ -39,6 +40,14 @@ fn a_misnumbered_back_leaves_no_partial_button_document() {
                 .iter()
                 .any(|line| line.contains("PageMismatch") && line.contains("release: Ok"))
     }));
+}
+
+#[test]
+fn a_two_mebibyte_image_fits_in_a_button_scan() {
+    let mut pdf = Pdf::default();
+    for _ in 0..512 {
+        assert_eq!(pdf.append(0, Side::Front, &[0; 4096]), Ok(()));
+    }
 }
 
 #[test]
