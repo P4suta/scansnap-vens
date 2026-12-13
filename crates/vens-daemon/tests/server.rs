@@ -296,6 +296,11 @@ fn a_page_mismatch_aborts_the_job_after_three_ordered_images() {
 }
 
 #[test]
+fn a_repeated_sequence_cannot_complete_the_fourth_side() {
+    check_aborted_transfer(split_back(0).map(|(records, _)| records));
+}
+
+#[test]
 fn an_incomplete_jpeg_aborts_the_job_after_three_ordered_images() {
     check_aborted_transfer(vens_emulator::incomplete_back());
 }
