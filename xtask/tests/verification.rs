@@ -148,3 +148,26 @@ fn a_failed_shard_keeps_the_gate_closed_while_other_shards_finish() {
     });
     assert_eq!(result.ok(), Some((false, true, true)));
 }
+
+#[test]
+fn local_verification_stops_before_docker_when_the_workspace_check_fails() {
+    let result = Fixture::new().and_then(|fixture| {
+        let cargo = fixture.0.path().join("cargo");
+        fs::write(&cargo, "#!/bin/sh\nexit 19\n")?;
+        fs::set_permissions(cargo, fs::Permissions::from_mode(0o700))?;
+        let output = fixture.run(&["verify-local"], "", "1", "")?;
+        Ok((
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            fixture.0.path().join("commands").exists(),
+        ))
+    });
+    assert_eq!(
+        result.ok(),
+        Some((
+            false,
+            "cargo fmt --all -- --check failed with exit code 19\n".to_owned(),
+            false
+        ))
+    );
+}

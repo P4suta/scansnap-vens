@@ -9,12 +9,19 @@ pub(crate) enum Command {
     Gate(Task),
     Prove(Option<String>),
     Mutants(Option<String>),
+    VerifyLocal,
     RedactCapture { raw: PathBuf, fixture: PathBuf },
 }
 
 impl Command {
     pub(crate) fn parse(arguments: impl Iterator<Item = String>) -> Result<Self, UsageError> {
         let mut arguments = arguments.peekable();
+        if arguments.next_if(|name| name == "verify-local").is_some() {
+            return match arguments.next() {
+                Some(extra) => Err(UsageError::Trailing(extra)),
+                None => Ok(Self::VerifyLocal),
+            };
+        }
         if let Some(task) = arguments.next_if(|name| matches!(name.as_str(), "prove" | "mutants")) {
             let selector = arguments.next().filter(|name| !name.is_empty());
             return match arguments.next() {

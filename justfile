@@ -15,6 +15,9 @@ prove proof="":
 mutants file="":
     cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- mutants {{ quote(file) }}
 
+verify-local:
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- verify-local
+
 fmt:
     cargo fmt --all
 

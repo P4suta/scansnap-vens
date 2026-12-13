@@ -82,7 +82,7 @@ const NATIVE: &[Step] = &[
     },
 ];
 
-const TASK_NAMES: &str = "check, static-types, dependencies, prove [proof], mutants [file], or redact-capture <raw-trace> <fixture>";
+const TASK_NAMES: &str = "check, static-types, dependencies, prove [proof], mutants [file], verify-local, or redact-capture <raw-trace> <fixture>";
 const LINT_FIXTURE_PACKAGE: &str = "lint-fixtures";
 
 macro_rules! lint_fixture {

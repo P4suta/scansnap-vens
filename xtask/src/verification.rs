@@ -117,13 +117,37 @@ impl Image {
 pub(crate) fn prove(name: Option<&str>) -> io::Result<()> {
     let proofs = proof::select(name)?;
     let image = Image::build()?;
-    for proof in proofs {
-        proof.check(&image)?;
-    }
-    Ok(())
+    proofs.iter().try_for_each(|proof| proof.check(&image))
 }
 
 pub(crate) fn mutants(file: Option<&str>) -> io::Result<()> {
     let targets = mutations::select(file)?;
     mutations::run(&Image::build()?, &targets)
+}
+
+pub(crate) fn all() -> io::Result<()> {
+    let image = Image::build()?;
+    for proof in proof::select(None)? {
+        proof.check(&image)?;
+    }
+    let test = "bridge::transfer::explore_transfers";
+    let mut command = image.run();
+    command.args([
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "vens-escl",
+        "--lib",
+        "--",
+        "--ignored",
+        "--exact",
+        test,
+    ]);
+    image.checked_log("transfer exploration", &mut command, |log| {
+        log.lines()
+            .any(|line| line == format!("test {test} ... ok"))
+            && log.contains("test result: ok. 1 passed; 0 failed; 0 ignored;")
+    })?;
+    mutations::run(&image, &mutations::select(None)?)
 }
