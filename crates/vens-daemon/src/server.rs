@@ -99,6 +99,12 @@ struct Reply {
 }
 
 impl Reply {
+    fn write_to(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        write_response(writer, &self.response)?;
+        self.written(true);
+        Ok(())
+    }
+
     fn completion(&mut self, success: bool) -> Option<(Sender<Event>, Event)> {
         match std::mem::replace(&mut self.acknowledge, Acknowledge::None) {
             Acknowledge::Page { id, events } => {
@@ -455,10 +461,7 @@ fn answer(
             return;
         }
     };
-    let written = write_response(
-        &mut Deadline::new(&mut stream, config.write_timeout),
-        &reply.response,
-    );
+    let written = reply.write_to(&mut Deadline::new(&mut stream, config.write_timeout));
     if let Err(error) = written {
         return connection_line(events, format!("{peer} write failed: {error}"), slot);
     }
@@ -467,7 +470,6 @@ fn answer(
     {
         let _ = created.send(());
     }
-    reply.written(true);
 }
 
 fn accept<'scope>(
@@ -837,12 +839,9 @@ mod tests {
                 acknowledge: Acknowledge::Page { id, events },
             };
             let mut sent = vec![0; length];
-            let written = super::write_response(&mut sent.as_mut_slice(), &reply.response);
+            let written = reply.write_to(&mut sent.as_mut_slice());
             assert_eq!(written.is_ok(), length == full.len());
             assert!(full.starts_with(&sent));
-            if written.is_ok() {
-                reply.written(true);
-            }
             drop(reply);
             let expected = (length < full.len()).then(|| page.clone());
             assert!(
