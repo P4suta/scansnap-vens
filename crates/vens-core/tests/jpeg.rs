@@ -391,6 +391,29 @@ fn published_images_need_nonzero_dimensions() {
 }
 
 #[test]
+fn the_shortest_page_needs_28_bytes_before_marker_validation() {
+    // Four markers, a frame of length 11, a scan header of length 8, and one coded byte.
+    let mut page = [
+        0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0,
+        63, 0, 0x2b, 0xff, 0xd9,
+    ];
+    assert_eq!(vens_core::jpeg::finish_page(&mut page, 1), Ok(()));
+    // Even an early end marker can't describe a full frame in fewer bytes.
+    let [_, _, _, marker, ..] = &mut page;
+    *marker = 0xd9;
+    for length in 2..28 {
+        let mut bytes = page.into_iter().take(length).collect::<Vec<_>>();
+        let before = bytes.clone();
+        assert_eq!(
+            vens_core::jpeg::finish_page(&mut bytes, 1),
+            Err(JpegError::Truncated),
+            "length {length}"
+        );
+        assert_eq!(bytes, before);
+    }
+}
+
+#[test]
 fn a_frame_and_end_marker_alone_cannot_publish_an_empty_scan() {
     // Section B.2.1 of `ITU-T T.81` requires a scan header and coded data in every frame.
     for suffix in [
