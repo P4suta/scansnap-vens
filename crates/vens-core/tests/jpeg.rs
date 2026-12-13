@@ -193,6 +193,22 @@ fn only_tables_and_metadata_can_precede_the_frame() {
 }
 
 #[test]
+fn marker_fill_bytes_keep_the_height_in_the_frame_header() {
+    // Section B.1.1.2 permits `FF` fill bytes before a marker.
+    for position in [2, 8, 13, 26, 38] {
+        for count in [1, 2, 255] {
+            let original = image(0xc0);
+            let mut page = original.to_vec();
+            page.splice(position..position, std::iter::repeat_n(0xff, count));
+            let mut expected = replaced(original, HEIGHT_OFFSET, &9856_u16.to_be_bytes()).to_vec();
+            expected.splice(position..position, std::iter::repeat_n(0xff, count));
+            assert_eq!(vens_core::jpeg::finish_page(&mut page, 9856), Ok(()));
+            assert_eq!(page, expected);
+        }
+    }
+}
+
+#[test]
 fn an_empty_comment_leaves_the_frame_header_readable() {
     let mut bytes = [0xFF, 0xD8, 0xFF, 0xFE, 0, 2].to_vec();
     bytes.extend(image(0xC0).into_iter().skip(2));

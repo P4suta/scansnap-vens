@@ -1,6 +1,29 @@
 use super::{FrameSize, finish_page, frame_size};
 
 #[kani::proof]
+#[kani::unwind(6)]
+fn frame_fill() {
+    let sample: [u8; 4] = kani::any();
+    let bytes = [
+        0xff, 0xd8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc0, 0, 11, 8, sample[0], sample[1], sample[2],
+        sample[3], 1, 1, 0x11, 0,
+    ];
+    let size: usize = kani::any();
+    kani::assume(size <= bytes.len());
+    let frame = frame_size(&bytes[..size]);
+    assert_eq!(frame.is_ok(), size >= 15);
+    if let Ok(size) = frame {
+        assert_eq!(size.width, u16::from_be_bytes([sample[2], sample[3]]));
+        assert_eq!(size.height, u16::from_be_bytes([sample[0], sample[1]]));
+    }
+    kani::cover!(size == 7, "truncated fill run");
+    kani::cover!(
+        size == 15 && sample == [255; 4],
+        "dimensions after marker fill"
+    );
+}
+
+#[kani::proof]
 #[kani::unwind(3)]
 fn leading_segment() {
     let marker: u8 = kani::any();

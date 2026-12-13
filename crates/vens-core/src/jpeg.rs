@@ -80,6 +80,10 @@ fn frame_header(image: &[u8], minimum_length: usize) -> Result<FrameHeader, Jpeg
         if prefix != MARKER_PREFIX {
             return Err(JpegError::InvalidSegment { offset });
         }
+        if marker == MARKER_PREFIX {
+            offset = offset.checked_add(1).ok_or(JpegError::Truncated)?;
+            continue;
+        }
         if matches!(marker, START_OF_SCAN | END_OF_IMAGE) {
             return Err(JpegError::NoFrameHeader);
         }

@@ -10,6 +10,10 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "jpeg::proofs::frame_fill",
+        &["truncated fill run", "dimensions after marker fill"],
+    ),
+    Proof::core(
         "jpeg::proofs::leading_segment",
         &[
             "end marker inside a comment",
