@@ -363,11 +363,12 @@ fn job_id(seed: [u8; 16], number: u32) -> Uuid {
     for (slot, byte) in bytes.iter_mut().skip(12).zip(number.to_be_bytes()) {
         *slot ^= byte;
     }
+    // Set the required bits before clearing the other bits of each prefix.
     if let Some(version) = bytes.get_mut(6) {
-        *version = (*version & 0x0F) | 0x40;
+        *version = (*version | 0x40) & 0x4F;
     }
     if let Some(variant) = bytes.get_mut(8) {
-        *variant = (*variant & 0x3F) | 0x80;
+        *variant = (*variant | 0x80) & 0xBF;
     }
     Uuid::from_bytes(bytes)
 }
