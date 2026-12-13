@@ -30,6 +30,7 @@ vens-escl = { path = "crates/vens-escl", version = "0.1.1" }
 vens-net = { path = "crates/vens-net", version = "0.1.1" }
 
 [workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 unsafe_code = "forbid"
 unused_must_use = "deny"
 unfulfilled_lint_expectations = "deny"

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::{
     Ipv4Address, MacAddress,
     command::{Cdb, Request},
