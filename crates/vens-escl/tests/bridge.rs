@@ -253,6 +253,24 @@ fn the_reserve_answers_the_job_request_and_the_status_shows_the_job() {
 }
 
 #[test]
+fn job_locations_preserve_seed_bits_outside_the_version_variant_and_counter() {
+    for (seed, expected) in [
+        (0, "00000000-0000-4000-8000-000000000001"),
+        (0xff, "ffffffff-ffff-4fff-bfff-fffffffffffe"),
+    ] {
+        let (_, log) = feed(
+            Bridge4::new(UUID, [seed; 16]),
+            [
+                (0, request(Request::CreateJob(duplex()), "post")),
+                (1, Input::Reserved),
+            ],
+        );
+        let location = created(log.last()).map(|id| id.to_string());
+        assert_eq!(location.as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn each_job_gets_its_own_identifier() {
     let next = started::<4>(duplex()).and_then(|(bridge, first)| {
         let (_, log) = feed(
