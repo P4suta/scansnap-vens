@@ -311,30 +311,42 @@ fn job_cleanup() {
         let Step::Execute(sense) = request.replied(ScsiStatus::CheckCondition, &[]) else {
             panic!("missing sheet sense");
         };
-        sense.replied(
+        let diagnosis = Awaiting {
+            job: Job {
+                phase: Phase::SenseAfterNextSheet,
+                busy: 0,
+                ..request.job
+            },
+        };
+        assert_eq!(sense, diagnosis);
+        diagnosis.replied(
             ScsiStatus::Good,
             &[0xf0, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 3],
         )
     };
-    let Step::Execute(mut end) = end else {
-        panic!("missing job cleanup");
+    let prior = JobError::Refused { status: first };
+    let outcome = if failed_scan { Err(prior) } else { Ok(()) };
+    let mut cleanup = Awaiting {
+        job: Job {
+            phase: Phase::EndJob { outcome },
+            busy: 0,
+            ..request.job
+        },
     };
-    assert!(matches!(end.job.phase, Phase::EndJob { .. }));
-    assert_eq!(end.job.busy, 0);
+    assert_eq!(end, Step::Execute(cleanup));
     kani::cover!(
         failed_scan && request.job.busy == 100,
         "fresh end retry budget"
     );
     let busy: u8 = kani::any();
-    end.job.busy = busy;
+    cleanup.job.busy = busy;
     let last: u32 = kani::any();
     let Ok(rule) = super::specification::unique(super::specification::end(last, busy, failed_scan))
     else {
         panic!("invalid end specification");
     };
-    let result = end.replied(super::refinement::wire_status(last, 0), &[]);
-    let prior = JobError::Refused { status: first };
-    assert_eq!(end.prior_failure(), failed_scan.then_some(prior));
+    assert_eq!(cleanup.prior_failure(), outcome.err());
+    let result = cleanup.replied(super::refinement::wire_status(last, 0), &[]);
     match rule {
         End::Wait => {
             let Step::Pause(retry) = result else {
@@ -345,7 +357,7 @@ fn job_cleanup() {
                 retry.job,
                 Job {
                     busy: busy + 1,
-                    ..end.job
+                    ..cleanup.job
                 }
             );
             assert!(matches!(retry.resumed(), Step::Execute(resume) if resume.job == retry.job));
@@ -355,20 +367,16 @@ fn job_cleanup() {
             );
         }
         End::Ask => {
-            let Step::Execute(sense) = result else {
-                panic!("missing end command diagnosis");
-            };
-            assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
-            assert_eq!(sense.prior_failure(), failed_scan.then_some(prior));
-            let outcome = if failed_scan { Err(prior) } else { Ok(()) };
-            assert_eq!(
-                sense.job,
-                Job {
+            let sense = Awaiting {
+                job: Job {
                     phase: Phase::SenseAfterEnd { outcome },
                     busy: 0,
-                    ..end.job
-                }
-            );
+                    ..cleanup.job
+                },
+            };
+            assert_eq!(result, Step::Execute(sense));
+            assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
+            assert_eq!(sense.prior_failure(), outcome.err());
             let refusal = sense.replied(
                 ScsiStatus::Good,
                 &[0xf0, 0, 3, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0x80, 1],
