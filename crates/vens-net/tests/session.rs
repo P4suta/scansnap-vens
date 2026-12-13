@@ -287,6 +287,23 @@ fn a_checked_status_before_reservation_never_requests_sense() {
 }
 
 #[test]
+fn prepare_preserves_the_full_status_even_when_the_low_bytes_match_check_condition() {
+    let unknown = 0x0001_0002;
+    let mut body = status(HOST_ID);
+    body.resize(64, 0);
+    let replies = [greeting(), frame(unknown, &body)];
+    let prepared = CommandChannel::open(Wire::new(&replies), MAC, ADDRESS)
+        .ok()
+        .map(|mut command| prepare(&mut command));
+    assert_eq!(
+        prepared,
+        Some(Err(PrepareError::StatusRefused(
+            vens_core::command::ScsiStatus::Unrecognized(unknown)
+        )))
+    );
+}
+
+#[test]
 fn prepare_reports_an_empty_chute_with_the_identifier() {
     let replies = [greeting(), frame(GOOD, &empty_chute_status())];
     let prepared = CommandChannel::open(Wire::new(&replies), MAC, ADDRESS)
