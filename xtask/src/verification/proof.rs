@@ -25,6 +25,7 @@ const PROOFS: &[Proof] = &[
             "wrong sequence",
             "final chunk",
             "ordinary chunk",
+            "full image buffer",
         ],
     ),
     Proof::core(
@@ -38,6 +39,361 @@ const PROOFS: &[Proof] = &[
     Proof::core(
         "job::proofs::sheet_order",
         &["first sheet", "saturated sheet count"],
+    ),
+    Proof::core(
+        "job::proofs::page_dimensions",
+        &[
+            "incomplete dimension prefix",
+            "oversized dimension reply",
+            "zero height",
+            "bare minimum height",
+            "prefixed maximum height",
+            "height overflow",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::read_sense",
+        &[
+            "last bytes before dimensions",
+            "paper exhausted after prefix",
+            "data contradicts wait",
+            "data contradicts empty feeder",
+            "missing back",
+            "short sense after read",
+        ],
+    ),
+    Proof::core(
+        "keepalive::proofs::keepalive_retries",
+        &[
+            "clock ceiling",
+            "third keepalive",
+            "no immediate second send",
+            "three attempts used",
+            "answer stops retries",
+            "fresh budget at clock ceiling",
+            "answer before missed rounds",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::setup_boundary",
+        &[
+            "cancel sense unavailable",
+            "status sense refused",
+            "start failed without cleanup",
+            "first feed needs cleanup",
+            "refusal survives cleanup",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::job_cleanup",
+        &[
+            "first error survives refusal",
+            "first error survives busy limit",
+            "cleanup failure",
+            "completed count",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::frame_fields",
+        &[
+            "one byte short of a component",
+            "half a height field",
+            "complete height field",
+            "width before component count",
+            "extended frame count",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::jpeg_height",
+        &[
+            "minimum grayscale page",
+            "maximum color height",
+            "short component table",
+            "zero width",
+            "padding preserved",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::jpeg_truncation",
+        &[
+            "comment end marker",
+            "split end marker",
+            "wrong marker prefix",
+            "complete page after comment",
+        ],
+    ),
+    Proof::core(
+        "keepalive::proofs::keepalive_rounds",
+        &[
+            "before round boundary",
+            "last possible round",
+            "skipped round",
+            "maximum polling gap",
+        ],
+    ),
+    Proof::core(
+        "sense::proofs::sense_conditions",
+        &[
+            "missing qualifier",
+            "jam with end flag",
+            "minimum end of side",
+            "unknown sense details",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::feed_and_registration",
+        &[
+            "short hardware status",
+            "chute takes precedence",
+            "front slot refused",
+            "empty feeder",
+            "no registered host",
+            "registered host",
+        ],
+    ),
+    Proof::core(
+        "command::proofs::request_header",
+        &[
+            "six byte parameter command",
+            "ten byte status command",
+            "last read sequence on wire",
+            "maximum request lengths",
+        ],
+    ),
+    Proof::core(
+        "command::proofs::reply_header",
+        &[
+            "incomplete response header",
+            "foreign response header",
+            "refused frame with good status",
+            "declared length too small",
+            "empty check response",
+            "maximum declared length",
+        ],
+    ),
+    Proof::core(
+        "trigger::proofs::button_packets",
+        &[
+            "last button sequence",
+            "power off",
+            "zero button sequence",
+            "oversized notification",
+        ],
+    ),
+    Proof::core(
+        "trigger::proofs::press_history",
+        &[
+            "oldest press repeated",
+            "oldest press evicted",
+            "button sequence wrap",
+        ],
+    ),
+    Proof::network(
+        "operation::proofs::reservation_expiry",
+        &[
+            "last valid millisecond",
+            "late poll cannot renew",
+            "late confirmation cannot renew",
+            "answer while polling",
+            "unanswered deadline",
+            "expiry survives immediate recheck",
+            "expiry survives delayed recheck",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::proofs::job_identifiers",
+        &[
+            "job number extremes",
+            "job number carry",
+            "version and variant changed",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::proofs::page_queue",
+        &[
+            "empty queue",
+            "last free slot",
+            "full queue refuses page",
+            "head wraps at capacity",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::lifecycle::page_retention",
+        &[
+            "unread last millisecond",
+            "slow page write",
+            "completed hint expires",
+            "retry expires",
+            "late unread page",
+            "retry blocks another job",
+            "new job after last write",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::lifecycle::fault_retention",
+        &[
+            "late fault acknowledgement",
+            "acknowledged fault expires",
+            "unread fault retained",
+            "unread fault expires",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::lifecycle::waiting_readers",
+        &[
+            "front reaches latest reader",
+            "deletion answers latest reader",
+            "fault reaches latest reader",
+            "abandoned request answered",
+            "end reaches latest reader",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::lifecycle::delete_during_transfer",
+        &["late success after deletion", "late failure after deletion"],
+    ),
+    Proof::bridge(
+        "bridge::transfer::lifecycle::drain_before_end",
+        &[
+            "scanner fault takes precedence",
+            "lost page aborts after drain",
+            "completed after drain",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::proofs::transfer_invariant",
+        &[
+            "retry ahead of two successors",
+            "second lost page",
+            "saturated loss count",
+            "saturated delivery count",
+            "simplex skips full queue",
+        ],
+    ),
+    Proof::bridge(
+        "settings::proofs::offered_settings",
+        &[
+            "default simplex",
+            "accepted duplex",
+            "conflicting document formats",
+            "unequal resolution",
+        ],
+    ),
+    Proof::core(
+        "control::proofs::control_replies",
+        &[
+            "release refused",
+            "short reservation",
+            "foreign acceptance",
+            "reservation accepted",
+            "reservation occupied",
+            "unknown signed refusal",
+        ],
+    ),
+    Proof::core(
+        "discovery::proofs::discovery_replies",
+        &[
+            "keepalive reply",
+            "short discovery reply",
+            "invalid reply marker",
+            "oversized control port",
+            "busy scanner with distinct ports",
+        ],
+    ),
+    Proof::network(
+        "channel::proofs::reply_capacity",
+        &[
+            "length below header",
+            "oversized reply without body read",
+            "interrupted final byte",
+            "empty reply",
+            "full scan buffer",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::proofs::foreign_job",
+        &[
+            "foreign read with a queued page",
+            "foreign deletion with a waiting reader",
+            "stale page completion",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::proofs::empty_feeder_hint",
+        &[
+            "stale empty feeder response",
+            "unwritten empty feeder response",
+            "visible empty feeder near clock ceiling",
+            "empty feeder hint expires",
+        ],
+    ),
+    Proof::network(
+        "session::proofs::release_outcome",
+        &[
+            "full sheet count retained",
+            "missing release after a full sheet",
+            "foreign release reply",
+            "command and release disconnected",
+            "sink failure with refused release",
+            "job refusal with release",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::sheet_end",
+        &[
+            "no sheets fed",
+            "full count at end of stack",
+            "jam after one sheet",
+            "double feed after completed sheets",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::side_completion",
+        &[
+            "last front chunk before back",
+            "first sheet fully delivered",
+            "saturated count after back",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::short_jpeg_inputs",
+        &[
+            "empty image stays unchanged",
+            "damaged image stays unchanged",
+            "minimal frame and end marker",
+            "empty segment before short frame",
+        ],
+    ),
+    Proof::cli(
+        "report::proofs::recovery_sheet",
+        &[
+            "complete maximum sheet count",
+            "trace failed after both sides",
+            "first front saved",
+            "last possible unpaired front",
+            "missing pair after release",
+            "continue after both sides",
+            "trace failed with missing pair",
+        ],
+    ),
+    Proof::daemon(
+        "capture::proofs::page_references",
+        &[
+            "first page beyond capacity",
+            "unrepresentable page index",
+            "first page after document objects",
+            "last content stream",
+            "separate final front and back",
+        ],
+    ),
+    Proof::daemon(
+        "capture::proofs::capture_limits",
+        &[
+            "last byte of final side",
+            "first byte beyond side limit",
+            "first byte beyond image limit",
+            "image byte count overflow",
+        ],
     ),
     Proof::bridge(
         "bridge::transfer::proofs::transfer_order",
@@ -53,13 +409,52 @@ const PROOFS: &[Proof] = &[
     ),
 ];
 
-pub(super) fn select(name: Option<&str>) -> io::Result<&'static [Proof]> {
-    let Some(name) = name else { return Ok(PROOFS) };
+pub(super) fn select(name: &str) -> io::Result<&'static Proof> {
     PROOFS
         .iter()
         .find(|proof| proof.harness == name || proof.harness.rsplit("::").next() == Some(name))
-        .map(std::slice::from_ref)
         .ok_or_else(|| io::Error::other(format!("unknown proof {name}")))
+}
+
+fn inventory_matches(package: &str, log: &str) -> bool {
+    let crate_name = package.replace('-', "_");
+    let mut expected: Vec<_> = PROOFS
+        .iter()
+        .filter(|proof| proof.package == package)
+        .map(|proof| proof.harness)
+        .collect();
+    let mut names = Vec::new();
+    let mut total = None;
+    for row in log.lines().filter_map(|line| line.strip_prefix('|')) {
+        let mut fields = row.split('|').map(str::trim);
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some(""), Some(name), Some(harness)) if name == crate_name => names.push(harness),
+            (Some("Total"), Some(""), Some(count)) => total = count.parse::<usize>().ok(),
+            _ => {}
+        }
+    }
+    expected.sort_unstable();
+    names.sort_unstable();
+    !expected.is_empty() && total == Some(expected.len()) && names == expected
+}
+
+pub(super) fn verify_all(image: &Image) -> io::Result<()> {
+    // Kani lists a whole package from its working directory.
+    // The workspace also includes lint fixtures that must fail to compile.
+    for package in [
+        "vens-core",
+        "vens-net",
+        "vens-escl",
+        "vens-cli",
+        "vens-daemon",
+    ] {
+        let mut command = image.run_in(&format!("/work/crates/{package}"));
+        command.args(["cargo", "kani", "list"]);
+        image.checked_log(&format!("proof inventory {package}"), &mut command, |log| {
+            inventory_matches(package, log)
+        })?;
+    }
+    PROOFS.iter().try_for_each(|proof| proof.check(image))
 }
 
 impl Proof {
@@ -71,9 +466,33 @@ impl Proof {
         }
     }
 
+    const fn network(harness: &'static str, covers: &'static [&'static str]) -> Self {
+        Self {
+            package: "vens-net",
+            harness,
+            covers,
+        }
+    }
+
     const fn bridge(harness: &'static str, covers: &'static [&'static str]) -> Self {
         Self {
             package: "vens-escl",
+            harness,
+            covers,
+        }
+    }
+
+    const fn cli(harness: &'static str, covers: &'static [&'static str]) -> Self {
+        Self {
+            package: "vens-cli",
+            harness,
+            covers,
+        }
+    }
+
+    const fn daemon(harness: &'static str, covers: &'static [&'static str]) -> Self {
+        Self {
+            package: "vens-daemon",
             harness,
             covers,
         }

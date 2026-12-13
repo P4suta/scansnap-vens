@@ -364,6 +364,46 @@ fn a_refusal_hint_never_returns_after_a_later_job() {
 }
 
 #[test]
+fn the_clock_ceiling_cannot_discard_a_page_or_an_error_early() {
+    let late = u64::MAX.saturating_sub(5_000);
+    check(started::<4>(duplex()).map(|(bridge, id)| {
+        let (queued, _) = feed(
+            bridge.clone(),
+            [
+                (late, page(Side::Front, "front")),
+                (late, Input::Finished(Ending::Completed)),
+            ],
+        );
+        let (failed, _) = feed(
+            bridge,
+            [
+                (late, Input::Finished(Ending::Failed(Fault::Jam))),
+                (late, request(Request::NextDocument(id), "read")),
+            ],
+        );
+        let (empty, _) = feed(
+            Bridge4::new(UUID, SEED),
+            [
+                (late, request(Request::CreateJob(duplex()), "post")),
+                (late, Input::Refused(Refusal::NoPaper)),
+            ],
+        );
+        (
+            (
+                status_of(&queued, u64::MAX).and_then(|status| status.job),
+                status_of(&failed, u64::MAX).and_then(|status| status.job),
+                status_of(&empty, u64::MAX).map(|status| status.adf),
+            ),
+            (
+                Some(info(id, 0, 1, JobState::Processing)),
+                Some(info(id, 0, 0, JobState::Aborted)),
+                Some(AdfState::Empty),
+            ),
+        )
+    }));
+}
+
+#[test]
 fn a_drained_job_that_nobody_deletes_shows_its_end_for_the_hint_time() {
     check(started::<4>(duplex()).map(|(bridge, id)| {
         let (bridge, _) = feed(
@@ -934,6 +974,51 @@ fn a_failed_job_keeps_the_page_in_flight_beyond_sixty_seconds() {
 }
 
 #[test]
+fn a_competing_job_cannot_discard_the_last_page_during_a_retry() {
+    check(started::<2>(simplex()).map(|(bridge, id)| {
+        let (bridge, _) = feed(
+            bridge,
+            [
+                (2, page(Side::Front, "front")),
+                (3, Input::Finished(Ending::Completed)),
+            ],
+        );
+        let (writing, _) = bridge.handle(
+            request(Request::NextDocument(id), "reader"),
+            Moment::from_millis(4),
+        );
+        let create = || request(Request::CreateJob(duplex()), "other");
+        let (_, log) = feed(
+            writing,
+            [
+                (70_000, create()),
+                (
+                    70_001,
+                    Input::PageWritten {
+                        id,
+                        returned: Some("front"),
+                    },
+                ),
+                (130_000, create()),
+                (130_000, request(Request::NextDocument(id), "reader")),
+                (130_001, create()),
+            ],
+        );
+        let busy = reply("other", Response::Unavailable(Unavailable::JobInProgress));
+        (
+            log,
+            Vec::from([
+                busy.clone(),
+                Vec::new(),
+                busy,
+                reply("reader", Response::Page("front")),
+                start(),
+            ]),
+        )
+    }));
+}
+
+#[test]
 fn a_delayed_failed_write_restarts_retention_at_the_retry_page() {
     let result = started::<2>(duplex()).map(|(bridge, id)| {
         let (bridge, _) = feed(
@@ -1264,6 +1349,36 @@ fn a_delivered_job_yields_the_scanner_to_the_next_job_request() {
         .split_off(3)
     });
     assert_eq!(log, Some([start()].to_vec()));
+}
+
+#[test]
+fn deleting_a_job_answers_only_the_reader_still_waiting() {
+    check(started::<2>(simplex()).map(|(bridge, id)| {
+        let (_, log) = feed(
+            bridge,
+            [
+                (2, request(Request::NextDocument(id), "older")),
+                (3, request(Request::NextDocument(id), "newer")),
+                (4, page(Side::Back, "back")),
+                (5, request(Request::DeleteJob(id), "delete")),
+                (6, page(Side::Front, "front")),
+                (7, Input::Finished(Ending::Completed)),
+            ],
+        );
+        let mut deleted = reply("delete", Response::Deleted);
+        deleted.extend(reply("newer", Response::NotFound));
+        (
+            log,
+            Vec::from([
+                Effects::new(),
+                reply("older", Response::Unavailable(Unavailable::Superseded)),
+                Effects::new(),
+                deleted,
+                Effects::new(),
+                Effects::new(),
+            ]),
+        )
+    }));
 }
 
 #[test]

@@ -73,6 +73,54 @@ esac
 }
 
 #[test]
+fn an_unregistered_harness_stops_the_full_proof_run() {
+    let inventory = "|       | vens_core | job::proofs::unregistered |\n| Total |           | 1 |";
+    let outcome = Fixture::new().and_then(|fixture| {
+        let run = fixture.run(&["prove"], inventory, "1", "")?;
+        let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+        Ok((
+            run.status.success(),
+            String::from_utf8_lossy(&run.stderr).into_owned(),
+            commands.contains("cargo kani list"),
+            commands.contains("--harness"),
+        ))
+    });
+    assert_eq!(
+        outcome.ok(),
+        Some((
+            false,
+            "incomplete proof inventory vens-core\n".to_owned(),
+            true,
+            false
+        ))
+    );
+}
+
+#[test]
+fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
+    for (selector, package, harness) in [
+        (
+            "recovery_sheet",
+            "vens-cli",
+            "report::proofs::recovery_sheet",
+        ),
+        (
+            "capture_limits",
+            "vens-daemon",
+            "capture::proofs::capture_limits",
+        ),
+    ] {
+        let outcome = Fixture::new().and_then(|fixture| {
+            let run = fixture.run(&["prove", selector], REPORT, "1", "")?;
+            let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+            let expected = format!("cargo kani -p {package} --lib --exact --harness {harness}");
+            Ok(!run.status.success() && commands.contains(&expected))
+        });
+        assert_eq!(outcome.ok(), Some(true), "{selector}");
+    }
+}
+
+#[test]
 fn a_successful_exit_cannot_hide_an_unreachable_cover() {
     let log = REPORT
         .replace("3 of 3", "2 of 3")
@@ -192,13 +240,32 @@ fn the_full_mutation_run_includes_the_scan_path_and_its_callers() {
     });
     let commands = result.unwrap_or_default();
     for (package, files) in [
-        ("vens-core", &["job", "image", "jpeg", "scan"][..]),
-        ("vens-net", &["scan", "session", "host"]),
+        (
+            "vens-core",
+            &[
+                "job",
+                "image",
+                "jpeg",
+                "scan",
+                "command",
+                "control",
+                "discovery",
+                "keepalive",
+                "sense",
+                "status",
+                "trigger",
+            ][..],
+        ),
+        (
+            "vens-net",
+            &["scan", "session", "host", "channel", "operation"],
+        ),
+        ("vens-cli", &["command", "invocation", "report"]),
         (
             "vens-daemon",
-            &["capture", "button", "job", "http", "server"],
+            &["capture", "button", "job", "http", "server", "invocation"],
         ),
-        ("vens-escl", &["bridge"]),
+        ("vens-escl", &["bridge", "settings"]),
     ] {
         for file in files {
             let path = format!("--file crates/{package}/src/{file}.rs ");

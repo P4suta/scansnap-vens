@@ -36,3 +36,17 @@ pub fn repeated_front() -> Option<Vec<Event>> {
     events.drain(back.checked_add(1)?..end);
     Some(events)
 }
+
+/// Keeps the recorded payload length but removes the end marker from the second back.
+#[must_use]
+pub fn incomplete_back() -> Option<Vec<Event>> {
+    let mut events = marked_stack()?;
+    let image = events
+        .iter_mut()
+        .find(|event| event.bytes.starts_with(&[3, 0, 0xff, 0xd8]))?;
+    let [.., 0xff, last @ 0xd9] = image.bytes.as_mut_slice() else {
+        return None;
+    };
+    *last = 0;
+    Some(events)
+}

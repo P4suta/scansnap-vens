@@ -1,4 +1,6 @@
 #[cfg(kani)]
+mod lifecycle;
+#[cfg(kani)]
 mod proofs;
 
 use super::{Bridge, Effect, Input, Moment, Request, Response, Side, Unavailable, Uuid};
@@ -24,6 +26,7 @@ struct Model {
     waiting: bool,
     writing: bool,
     completed: u32,
+    lost: u32,
 }
 
 impl Model {
@@ -38,6 +41,8 @@ impl Model {
             self.first = Some(page);
         } else if self.second.is_none() {
             self.second = Some(page);
+        } else {
+            self.lost = self.lost.saturating_add(1);
         }
         None
     }
@@ -111,6 +116,19 @@ impl Run {
     }
 
     fn step(mut self, action: Action) -> Self {
+        if matches!(action, Action::Feed) {
+            self.fed = self.fed.saturating_add(1);
+        }
+        let page = self.fed;
+        let side = if page.is_multiple_of(2) {
+            Side::Back
+        } else {
+            Side::Front
+        };
+        self.apply(action, side, page)
+    }
+
+    fn apply(mut self, action: Action, side: Side, page: u8) -> Self {
         let model = &mut self.model;
         let id = self.id;
         let refusal = match action {
@@ -120,13 +138,6 @@ impl Run {
         };
         let ((bridge, effects), expected) = match action {
             Action::Feed => {
-                self.fed = self.fed.saturating_add(1);
-                let page = self.fed;
-                let side = if page.is_multiple_of(2) {
-                    Side::Back
-                } else {
-                    Side::Front
-                };
                 let wanted = self.duplex || side == Side::Front;
                 let transfer = if wanted { model.feed(page) } else { None };
                 (
@@ -192,9 +203,12 @@ fn explore(run: &Run, remaining: u8) -> u32 {
 #[test]
 #[ignore = "Exhaustive transfer exploration runs in verify-local"]
 fn explore_transfers() {
-    for (duplex, paths) in [(false, 177_382), (true, 211_058)] {
+    const OPERATIONS: u8 = 12;
+    const SIMPLEX_PATHS: u32 = 177_382;
+    const DUPLEX_PATHS: u32 = 211_058;
+    for (duplex, paths) in [(false, SIMPLEX_PATHS), (true, DUPLEX_PATHS)] {
         assert_eq!(
-            Run::reserved(duplex).map(|start| explore(&start, 12)),
+            Run::reserved(duplex).map(|start| explore(&start, OPERATIONS)),
             Some(paths)
         );
     }

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::wire::field;
 
 const REQUIRED_LENGTH: usize = 14;
@@ -38,7 +41,7 @@ pub enum SenseError {
 
 /// # Errors
 ///
-/// Refuses sense data that ends before the additional sense code qualifier.
+/// Refuses sense data that ends before the qualifier at byte 13.
 pub fn decode(data: &[u8]) -> Result<Condition, SenseError> {
     let truncated = SenseError::Truncated {
         expected: REQUIRED_LENGTH,

@@ -569,6 +569,28 @@ fn a_jam_ends_the_job_and_reports_the_condition() {
 }
 
 #[test]
+fn only_a_started_job_needs_cleanup_when_the_sense_request_fails() {
+    for accepted in 0..=setup().len() {
+        let mut replies = setup();
+        let started = accepted == replies.len();
+        replies.truncate(accepted);
+        replies.extend([(CHECK, Vec::new()), (CHECK, Vec::new()), (GOOD, Vec::new())]);
+        let mut expected = setup_seen();
+        if started {
+            expected.push(Seen::Op(0xE0));
+        } else {
+            expected.truncate(accepted.saturating_add(1));
+        }
+        expected.push(Seen::Op(0x03));
+        if started {
+            expected.push(Seen::Op(0xD6));
+        }
+        expected.push(Seen::Failed(JobError::SenseUnavailable));
+        assert_eq!(drive(&replies), expected);
+    }
+}
+
+#[test]
 fn a_check_condition_during_setup_reports_its_sense_without_ending_a_job() {
     let replies = [(CHECK, Vec::new()), (GOOD, sense(JAM))];
     assert_eq!(

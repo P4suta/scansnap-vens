@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use vens_core::{
     HostId, Ipv4Address, MacAddress, Port,
     command::ScsiStatus,
@@ -81,7 +84,7 @@ pub enum SessionError<P, K> {
 ///
 /// # Errors
 ///
-/// Fails when the status read fails, is refused, or is malformed, or when no host is registered.
+/// Fails on a communication error, a refusal, a malformed status reply, or a missing host registration.
 pub fn prepare<S: Stream>(
     command: &mut CommandChannel<S>,
 ) -> Result<Prepared, PrepareError<S::Error>> {
@@ -159,6 +162,14 @@ impl Reserved {
         K: PageSink,
     {
         let scanned = run(command, clock, keepalive, sink, buffer);
+        self.release_after(control, scanned)
+    }
+
+    fn release_after<T: Stream, K>(
+        self,
+        control: &mut ControlChannel<T>,
+        scanned: Result<Summary, ScanError<T::Error, K>>,
+    ) -> Result<Summary, JobFailure<T::Error, K>> {
         let released = self.release(control);
         match (scanned, released) {
             (Ok(summary), Ok(())) => Ok(summary),
@@ -172,7 +183,7 @@ impl Reserved {
 ///
 /// # Errors
 ///
-/// Fails when the identifier can't be read, the reserve is refused, the job fails, or the release is refused.
+/// Fails if the host lookup, reservation, scan, or release fails.
 pub fn scan_once<S, T, A, C, K>(
     command: &mut CommandChannel<S>,
     control: &mut ControlChannel<T>,

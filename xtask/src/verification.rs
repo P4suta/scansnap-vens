@@ -9,6 +9,8 @@ use std::{
 };
 
 const ROOT: &str = "target/scan-verification";
+const SHA256_HEX_LENGTH: usize = 64;
+const COMMIT_HEX_LENGTH: usize = 40;
 
 struct Image {
     id: String,
@@ -54,10 +56,9 @@ impl Image {
             ".",
         ]))?;
         let id = digest.trim();
-        let Some(hash) = id
-            .strip_prefix("sha256:")
-            .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        else {
+        let Some(hash) = id.strip_prefix("sha256:").filter(|hash| {
+            hash.len() == SHA256_HEX_LENGTH && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) else {
             return Err(io::Error::other("missing verification image digest"));
         };
         let cache = Path::new(ROOT).join(hash);
@@ -70,6 +71,10 @@ impl Image {
     }
 
     fn run(&self) -> Command {
+        self.run_in("/work")
+    }
+
+    fn run_in(&self, directory: &str) -> Command {
         let mut command = Command::new("docker");
         command
             .args([
@@ -82,6 +87,8 @@ impl Image {
                 "--memory=2g",
                 "--memory-swap=2g",
                 "--pids-limit=256",
+                "--workdir",
+                directory,
             ])
             .arg(&self.id);
         command
@@ -117,9 +124,12 @@ impl Image {
 }
 
 pub(crate) fn prove(name: Option<&str>) -> io::Result<()> {
-    let proofs = proof::select(name)?;
+    let selected = name.map(proof::select).transpose()?;
     let image = Image::build()?;
-    proofs.iter().try_for_each(|proof| proof.check(&image))
+    match selected {
+        Some(proof) => proof.check(&image),
+        None => proof::verify_all(&image),
+    }
 }
 
 pub(crate) fn mutants(file: Option<&str>) -> io::Result<()> {
@@ -132,7 +142,7 @@ pub(crate) fn check_source(candidate: Option<&str>) -> io::Result<()> {
         return Ok(());
     };
     let head = output(Command::new("git").args(["rev-parse", "--verify", "HEAD"]))?;
-    if source.len() != 40 || source != head.trim() {
+    if source.len() != COMMIT_HEX_LENGTH || source != head.trim() {
         return Err(io::Error::other(
             "candidate must match the full HEAD commit",
         ));
@@ -151,9 +161,7 @@ pub(crate) fn check_source(candidate: Option<&str>) -> io::Result<()> {
 
 pub(crate) fn all() -> io::Result<()> {
     let image = Image::build()?;
-    for proof in proof::select(None)? {
-        proof.check(&image)?;
-    }
+    proof::verify_all(&image)?;
     let test = "bridge::transfer::explore_transfers";
     let mut command = image.run();
     command.args([

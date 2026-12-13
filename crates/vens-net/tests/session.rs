@@ -1,5 +1,5 @@
 //! One scan session: read the registered host identifier, reserve with it, scan, and release.
-//! The order follows sections 2.1, 5.3, 5.4, and 7.3 of the ix1300-wifi protocol document.
+//! The order follows sections 2.1, 5.3, 5.4, and 7.3 of the `ix1300-wifi` protocol document.
 
 use std::collections::VecDeque;
 
@@ -428,6 +428,22 @@ fn a_refused_release_after_a_good_job_keeps_the_job_summary() {
                 failure: ControlError::Release(-1),
             })),
             2
+        ))
+    );
+}
+
+#[test]
+fn a_disconnected_command_and_a_refused_release_keep_both_errors() {
+    let control = [greeting(), control_reply(20, 0), control_reply(16, -4)];
+    let result = session(&job(&[]), &control);
+    assert_eq!(
+        result.map(|(outcome, _, count)| (outcome, count)),
+        Some((
+            Err(SessionError::Job(JobFailure::Scan {
+                failure: ScanError::Channel(vens_net::channel::ChannelError::Port(Closed)),
+                release: Err(ControlError::Release(-4)),
+            })),
+            0
         ))
     );
 }

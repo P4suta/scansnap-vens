@@ -178,3 +178,73 @@ fn an_empty_comment_leaves_the_frame_header_readable() {
         })
     );
 }
+
+#[test]
+fn a_short_frame_must_not_overwrite_the_following_segment() {
+    let original = replaced(image(0xC0), 15, &[0, 3, 8, 0xFF, 0xDA]);
+    let mut bytes = original;
+    let error = Err(JpegError::InvalidSegment { offset: 13 });
+    assert_eq!(set_height(&mut bytes, 9856), error);
+    assert_eq!(bytes, original);
+    assert_eq!(frame_size(&bytes).map(drop), error);
+    assert_eq!(components(&bytes).map(drop), error);
+}
+
+#[test]
+fn every_frame_marker_requires_room_for_the_first_component() {
+    let error = Err(JpegError::InvalidSegment { offset: 13 });
+    for marker in 0xC0..=0xC2 {
+        let frame = image(marker);
+        for length in 0..11 {
+            let original = replaced(frame, 15, &[0, length]);
+            let mut bytes = original;
+            assert_eq!(frame_size(&bytes).map(drop), error);
+            assert_eq!(components(&bytes).map(drop), error);
+            assert_eq!(set_height(&mut bytes, 9856), error);
+            assert_eq!(bytes, original);
+        }
+        assert_eq!(components(&frame), Ok(1));
+    }
+}
+
+#[test]
+fn a_scanned_page_needs_space_for_every_component_in_its_frame() {
+    let gray = image(0xC0);
+    let original = replaced(gray, COMPONENTS, &[3]);
+    let mut short = original;
+    assert_eq!(
+        vens_core::jpeg::finish_page(&mut short, 9856),
+        Err(JpegError::InvalidSegment { offset: 13 })
+    );
+    assert_eq!(short, original);
+    let mut color = replaced(original, 15, &[0, 17]).to_vec();
+    color.splice(26..26, [2, 0x11, 0, 3, 0x11, 0]);
+    assert_eq!(vens_core::jpeg::finish_page(&mut color, 9856), Ok(()));
+    assert_eq!(components(&color), Ok(3));
+}
+
+#[test]
+fn published_images_need_nonzero_dimensions() {
+    for (width, height) in [(0_u16, 1), (1, 0)] {
+        let original = replaced(image(0xC0), 20, &width.to_be_bytes());
+        let mut bytes = original;
+        assert_eq!(
+            vens_core::jpeg::finish_page(&mut bytes, height),
+            Err(JpegError::InvalidSegment { offset: 13 })
+        );
+        assert_eq!(bytes, original);
+    }
+}
+
+#[test]
+fn both_end_marker_bytes_must_match_before_the_height_changes() {
+    for marker in [[0xFF, 0xD8], [0xFE, 0xD9]] {
+        let original = replaced(image(0xC0), 32, &marker);
+        let mut bytes = original;
+        assert_eq!(
+            vens_core::jpeg::finish_page(&mut bytes, 9856),
+            Err(JpegError::Truncated)
+        );
+        assert_eq!(bytes, original);
+    }
+}

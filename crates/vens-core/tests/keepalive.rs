@@ -1,4 +1,4 @@
-//! The keepalive rounds follow sections 5.1 and 5.3 of the ix1300-wifi protocol document.
+//! The keepalive rounds follow sections 5.1 and 5.3 of the `ix1300-wifi` protocol document.
 //! A round starts every 15 s, and the scanner's power save calls for up to 3 packets in each round.
 
 use vens_core::keepalive::{Due, Elapsed, Schedule};
@@ -82,6 +82,30 @@ fn the_next_round_starts_fifteen_seconds_after_the_last_one() {
 }
 
 #[test]
+fn a_long_gap_keeps_rounds_aligned_with_the_start_time() {
+    let start = u64::MAX % 15_000;
+    let schedule = Schedule::starting(Elapsed::from_millis(start));
+    let before = u64::MAX - 1;
+    assert_eq!(
+        decisions(
+            schedule,
+            &[
+                (start, false),
+                (start, true),
+                (before, false),
+                (before, true),
+                (u64::MAX, false)
+            ]
+        ),
+        [
+            (start, Due::Send),
+            (before, Due::Send),
+            (u64::MAX, Due::Send)
+        ]
+    );
+}
+
+#[test]
 fn a_late_poll_joins_the_current_round_without_a_burst() {
     let schedule = Schedule::starting(Elapsed::from_millis(0));
     assert_eq!(
@@ -120,5 +144,43 @@ fn a_schedule_that_starts_later_counts_its_rounds_from_its_start() {
             ]
         ),
         [(2_000, Due::Send), (16_999, Due::Wait), (17_000, Due::Send)]
+    );
+}
+
+#[test]
+fn clock_saturation_cannot_shorten_the_interval_between_retries() {
+    let start = u64::MAX.saturating_sub(499);
+    let schedule = Schedule::starting(Elapsed::from_millis(start));
+    assert_eq!(
+        decisions(schedule, &polls(&[start, u64::MAX, u64::MAX])),
+        [
+            (start, Due::Send),
+            (u64::MAX, Due::Wait),
+            (u64::MAX, Due::Wait)
+        ]
+    );
+}
+
+#[test]
+fn three_late_sends_cannot_use_the_next_rounds_budget() {
+    let schedule = Schedule::starting(Elapsed::from_millis(u64::MAX % 15_000));
+    let times = [u64::MAX - 1001, u64::MAX - 501, u64::MAX - 1, u64::MAX];
+    assert_eq!(
+        decisions(schedule, &polls(&times)),
+        times.map(|time| (time, Due::Send))
+    );
+}
+
+#[test]
+fn a_new_round_sends_even_if_the_previous_packet_was_recent() {
+    let schedule = Schedule::starting(Elapsed::from_millis(0));
+    assert_eq!(
+        decisions(schedule, &polls(&[14_999, 15_000, 15_499, 15_500])),
+        [
+            (14_999, Due::Send),
+            (15_000, Due::Send),
+            (15_499, Due::Wait),
+            (15_500, Due::Send),
+        ]
     );
 }

@@ -1,4 +1,4 @@
-# Run the bridge
+# Scan from the command line or a client
 
 ## Install the commands
 
@@ -8,17 +8,65 @@ The Windows ZIP targets x64 on Windows 10 or later and contains `vens.exe` and `
 Unpack the archive and place the two commands in a directory on your path.
 For a source release, use the [source installation commands](../README.md#installation).
 
-## Connect to the scanner
+## Find the scanner
 
 Connect the ScanSnap iX1300 to your local network and pair it once with ScanSnap Home.
-Open the scanner cover and run `vens discover` to find its address.
-In the README command, replace `192.0.2.7` with that address.
-Replace `/path/to/consume` with an existing writable folder to save one PDF per scan.
-The same daemon can serve eSCL clients while it waits for the physical button.
-The bridge listens on port 8090.
+Open the cover and run the discovery command.
 
-The button guide explains how to use the Paperless-ngx consumption directory.
-[Scan to a folder](button-capture.md)
+```sh
+vens discover
+```
+
+Replace `192.0.2.7` in the examples with the reported IPv4 address.
+If a broadcast search finds no scanner, use the address from your router.
+Load the stack in the top chute.
+Check the paper path and registration before scanning.
+
+```sh
+vens status --address 192.0.2.7
+```
+
+Look for `paper: top chute` and `registered host: present`.
+If the scanner is busy, finish the current job or stop the program holding the reservation.
+A bridge running with `--consume` holds a reservation while it waits for a button press.
+
+## Save one image per side
+
+```sh
+vens scan "./Scans" --address 192.0.2.7
+```
+
+The command creates a `YYYYMMDD-HHMMSS` subfolder and prints the paths in feed order.
+The first sheet produces `sheet-001-front.jpg` and `sheet-001-back.jpg`.
+Existing files stay intact.
+If the subfolder already exists, wait a second before trying again.
+Use `vens scan -- -scans` for a folder named `-scans`.
+
+If a scan stops, keep the completed files and follow the sheet number in the error message.
+If the last file is `sheet-002-front.jpg`, reload sheet 2 and all later sheets.
+The retry starts numbering at 1 in a separate subfolder, so keep only one copy of the repeated front.
+If the release or trace write fails and the command reports all images saved, keep the files without scanning again.
+
+For diagnostics, `vens --version` and `vensd --version` print the installed versions.
+Use `--trace` only with a new file in a private folder.
+A trace contains image data and device identifiers.
+Keep raw traces out of bug reports.
+
+## Share the scanner with eSCL clients
+
+```sh
+vensd --address 192.0.2.7
+```
+
+Run the bridge on a trusted network.
+The scanner address selects the device to contact.
+Clients connect to the computer running `vensd` on port 8090 at `/eSCL`.
+Use `--port` to select another port and update the advertised port to match.
+
+To save a single PDF per stack, follow the [Scan button guide](button-capture.md).
+The same daemon can serve eSCL clients while it waits for the physical button.
+
+## Advertise the bridge
 
 On Linux, run `vensd avahi-service` to generate the service definition for Avahi.
 Save the output as a `.service` file in `/etc/avahi/services` on the bridge host.

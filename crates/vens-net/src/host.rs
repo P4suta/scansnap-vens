@@ -72,6 +72,9 @@ impl fmt::Display for SinkError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, error } => write!(formatter, "{}: {error}", path.display()),
+            Self::Image(JpegError::Truncated) => {
+                formatter.write_str("the scanner sent an incomplete JPEG.")
+            }
             Self::Image(error) => write!(formatter, "the image header is malformed ({error:?})"),
         }
     }
@@ -104,7 +107,8 @@ impl DirectorySink {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(std::fs::Permissions::from_mode(0o666));
+            const IMAGE_MODE_BEFORE_UMASK: u32 = 0o666;
+            builder.permissions(std::fs::Permissions::from_mode(IMAGE_MODE_BEFORE_UMASK));
         }
         let mut stage = builder.suffix(".part").tempfile_in(&self.directory)?;
         stage.write_all(image)?;
@@ -124,7 +128,7 @@ impl PageSink for DirectorySink {
 
     fn finish(&mut self, sheet: u32, side: Side, height: u16) -> Result<(), SinkError> {
         let mut image = std::mem::take(&mut self.image);
-        jpeg::set_height(&mut image, height).map_err(SinkError::Image)?;
+        jpeg::finish_page(&mut image, height).map_err(SinkError::Image)?;
         let side = match side {
             Side::Front => "front",
             Side::Back => "back",

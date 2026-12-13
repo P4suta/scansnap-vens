@@ -1,4 +1,4 @@
-//! Layouts follow sections 7.1 and 7.2 of the ix1300-wifi protocol document, both marked as verified on hardware.
+//! Layouts follow sections 7.1 and 7.2 of the `ix1300-wifi` protocol document, both marked as verified on hardware.
 
 use vens_core::{
     FrameError, Ipv4Address, MacAddress,
@@ -63,6 +63,20 @@ fn a_request_with_data_out_counts_it_in_the_total_length() {
             .encode(),
         expected
     );
+}
+
+#[test]
+fn the_largest_payload_keeps_the_full_frame_length_and_receive_capacity() {
+    let frame = Request::new(HOST_MAC, HOST, Cdb::Twelve([0xFF; 12]))
+        .expecting(u32::MAX)
+        .sending(u16::MAX)
+        .encode();
+    assert_eq!(frame.get(..4), Some(65_599_u32.to_be_bytes().as_slice()));
+    assert_eq!(
+        frame.get(36..44),
+        Some([0xff, 0xff, 0xff, 0xff, 0, 0, 0xff, 0xff].as_slice())
+    );
+    assert_eq!(frame.get(60..), Some([0; 4].as_slice()));
 }
 
 #[test]

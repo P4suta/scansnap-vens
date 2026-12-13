@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::{
     convert::Infallible,
     io,
@@ -38,7 +41,7 @@ const REPLY_CAPACITY: usize = 0x0030_0040;
 const RESERVE_TIMEOUT_MILLIS: u64 = 30_000;
 const TRIGGERS_PER_POLL: u8 = 16;
 
-/// Why the scanner couldn't be found or its connections couldn't open.
+/// Reports a discovery or connection failure.
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpenFailure<E> {
     /// The host has no route toward the search target.
@@ -173,7 +176,7 @@ pub fn discover<N: Network>(
 ///
 /// # Errors
 ///
-/// Fails when the network fails, no scanner answers, or the status reply is refused or malformed.
+/// Fails on a network error, an unanswered search, a refusal, or a malformed status reply.
 pub fn status<N: Network>(
     network: &mut N,
     target: Ipv4Addr,
@@ -257,7 +260,7 @@ impl<N: Network> Connected<N> {
     ///
     /// # Errors
     ///
-    /// Fails when the status read fails, is refused, or is malformed, or when no host is registered.
+    /// Fails on a communication error, a refusal, a malformed status reply, or a missing host registration.
     pub fn prepare(&mut self) -> Result<Prepared, PrepareError<N::Error>> {
         prepare(&mut self.command)
     }

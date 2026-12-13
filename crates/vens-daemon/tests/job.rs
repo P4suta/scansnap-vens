@@ -2,13 +2,19 @@
 //! A refusal before the reserve frees the job request at once, and the scanner stays free for its other hosts.
 //! The occupied, unregistered, jammed, and silent cases change recorded replies, because the scanner never showed them during the recordings.
 
-use std::net::Ipv4Addr;
+use std::{
+    net::Ipv4Addr,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-use vens_core::jpeg::frame_size;
+use vens_core::{job::Pause, jpeg::frame_size, keepalive::Elapsed};
 use vens_daemon::job::{JobEvent, Report, run_job};
 use vens_emulator::network::FixtureNetwork;
 use vens_escl::bridge::{Ending, Fault, Refusal, Side};
-use vens_net::trace::{self, Channel, Event};
+use vens_net::{
+    scan::Clock,
+    trace::{self, Channel, Event},
+};
 
 const THREE_SHEETS: &str =
     include_str!("../../../fixtures/emulator/traces/three-duplex-sheets.trace");
@@ -259,6 +265,23 @@ fn a_failed_job_keeps_its_keepalive_failure_in_the_detail() {
 }
 
 #[test]
+fn an_unfinished_second_back_stops_delivery_after_three_pages() {
+    assert_eq!(
+        vens_emulator::incomplete_back().and_then(seen).as_deref(),
+        Some(
+            [
+                Seen::Reserved,
+                Seen::Page(Side::Front, true),
+                Seen::Page(Side::Back, true),
+                Seen::Page(Side::Front, true),
+                Seen::Finished(Ending::Failed(Fault::Scanner), true),
+            ]
+            .as_slice()
+        )
+    );
+}
+
+#[test]
 fn a_jam_ends_the_job_with_its_fault_after_the_scanned_pages() {
     assert_eq!(
         seen(changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x01])),
@@ -328,22 +351,18 @@ fn a_live_button_reservation_scans_for_the_waiting_client() {
     );
 }
 
+struct Manual<'a>(&'a AtomicU64);
+
+impl Clock for Manual<'_> {
+    fn wait(&mut self, _: Pause) {}
+
+    fn now(&mut self) -> Elapsed {
+        Elapsed::from_millis(self.0.load(Ordering::Relaxed))
+    }
+}
+
 #[test]
 fn an_expired_button_reservation_releases_the_scanner_and_refuses_the_job() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use vens_core::{job::Pause, keepalive::Elapsed};
-    use vens_net::scan::Clock;
-
-    struct Manual<'a>(&'a AtomicU64);
-
-    impl Clock for Manual<'_> {
-        fn wait(&mut self, _: Pause) {}
-
-        fn now(&mut self) -> Elapsed {
-            Elapsed::from_millis(self.0.load(Ordering::Relaxed))
-        }
-    }
-
     let result = (|| {
         let now = AtomicU64::new(0);
         let mut network = FixtureNetwork::with_clock(events(ONE_SHEET), || Manual(&now))?;
@@ -362,4 +381,53 @@ fn an_expired_button_reservation_releases_the_scanner_and_refuses_the_job() {
         ),
         "{result:?}"
     );
+}
+
+#[test]
+fn expiry_while_the_client_waits_for_creation_reports_that_no_sheet_was_fed() {
+    struct Delayed<'a> {
+        clock: &'a AtomicU64,
+        poll: bool,
+        events: Vec<JobEvent>,
+    }
+
+    impl Report for Delayed<'_> {
+        fn report(&mut self, event: JobEvent) {
+            self.events.push(event);
+        }
+
+        fn created(&mut self, mut while_waiting: impl FnMut()) -> bool {
+            self.report(JobEvent::Reserved);
+            self.clock.store(30_000, Ordering::Relaxed);
+            if self.poll {
+                while_waiting();
+            }
+            true
+        }
+    }
+
+    for poll in [false, true] {
+        let now = AtomicU64::new(0);
+        let mut reports = Delayed {
+            clock: &now,
+            poll,
+            events: Vec::new(),
+        };
+        let mut network = FixtureNetwork::with_clock(events(ONE_SHEET), || Manual(&now));
+        if let Some(network) = network.as_mut() {
+            run_job(network, Ipv4Addr::BROADCAST, &mut reports);
+        }
+        assert!(
+            matches!(reports.events.as_slice(),
+                [JobEvent::Reserved, JobEvent::Finished {
+                    ending: Ending::Failed(Fault::Scanner),
+                    detail: Some(detail),
+                }] if detail.contains("reservation expired")
+                    && detail.contains("No sheet was fed.\nStart a new scan.")
+                    && detail.contains("release: Ok(())")
+            ),
+            "{:?}",
+            reports.events
+        );
+    }
 }

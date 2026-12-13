@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use core::ops::RangeInclusive;
 
 use crate::{
@@ -266,7 +269,7 @@ pub struct ReserveReply {
 impl ReserveReply {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a reserve reply or carries another key.
+    /// Refuses a short reserve reply or a frame with a foreign key.
     pub fn decode(frame: &[u8]) -> Result<Self, FrameError> {
         keyed_field(frame, RESERVE_REPLY_LENGTH, FRAME_KEY, RESULT).map(|result| Self {
             result: i32::from_be_bytes(result),
@@ -323,7 +326,7 @@ pub struct ReleaseReply {
 impl ReleaseReply {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a release reply or carries another key.
+    /// Refuses a short release reply or a frame with a foreign key.
     pub fn decode(frame: &[u8]) -> Result<Self, FrameError> {
         keyed_field(frame, RELEASE_REPLY_LENGTH, FRAME_KEY, RESULT).map(|result| Self {
             result: i32::from_be_bytes(result),
@@ -353,7 +356,7 @@ pub enum GreetingError {
 impl Greeting {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a greeting, carries another key, or reports a status other than zero.
+    /// Refuses a short greeting, a foreign key, or a nonzero status.
     pub fn decode(frame: &[u8]) -> Result<Self, GreetingError> {
         let status = keyed_field(frame, GREETING_LENGTH, FRAME_KEY, GREETING_STATUS)
             .map(u32::from_be_bytes)

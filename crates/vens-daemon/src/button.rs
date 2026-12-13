@@ -5,18 +5,19 @@ use std::{
     time::Duration,
 };
 
-use vens_core::{control::ReserveRefusal, trigger::RecentPresses};
+use vens_core::{control::ReserveRefusal, job::JobError, sense::Condition, trigger::RecentPresses};
 use vens_escl::bridge::Refusal;
 use vens_net::{
     control::ControlError,
     host::SystemNetwork,
     network::Network,
     operation::{self, ReservedScanner, Trigger},
+    scan::ScanError,
     session::{JobFailure, PrepareError},
 };
 
 use crate::{
-    capture::Pdf,
+    capture::{CaptureError, Pdf},
     job::{CREATION_HEADROOM_MILLIS, JobEvent, Report, run_reserved},
 };
 
@@ -125,22 +126,38 @@ where
     if let Some(error) = run.keepalive_failure {
         log(&format!("keepalive failed: {error}"));
     }
-    match run.outcome {
-        Ok(summary) if summary.sheets == 0 => return log("the scanner fed no sheet"),
-        Ok(_) => {}
-        Err(JobFailure::Release { failure, .. }) => {
+    let sheets = match &run.outcome {
+        Ok(summary) => summary.sheets,
+        Err(JobFailure::Release { failure, summary }) => {
             log(&format!(
                 "release after the button scan failed: {failure:?}"
             ));
+            summary.sheets
         }
-        Err(error @ JobFailure::Scan { .. }) => {
-            return log(&format!("the button scan failed: {error:?}"));
+        Err(error @ JobFailure::Scan { failure, .. }) => {
+            log(&format!("the button scan failed: {error:?}"));
+            match failure {
+                ScanError::Sink(CaptureError::Limit) => {
+                    log("Split the stack into smaller batches.");
+                }
+                ScanError::Job(JobError::Condition(Condition::PaperJam)) => {
+                    log("Open the top of the feeder and gently remove the jammed paper.");
+                }
+                ScanError::Job(JobError::Condition(Condition::DoubleFeed)) => {
+                    log("Fan the sheets to separate them before reloading the stack.");
+                }
+                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {}
+            }
+            return log("No PDF was saved.\nRescan from the first sheet.");
         }
+    };
+    if sheets == 0 {
+        return log("the scanner fed no sheet");
     }
     match pdf.publish(folder) {
         Ok(path) => log(&format!("saved {}", path.display())),
         Err(error) => log(&format!(
-            "the PDF couldn't be saved in {}: {error}",
+            "the PDF couldn't be saved in {}: {error}\nCheck the destination folder and available disk space.\nRescan from the first sheet.",
             folder.display()
         )),
     }

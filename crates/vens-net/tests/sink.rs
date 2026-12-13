@@ -206,3 +206,24 @@ fn a_short_write_leaves_only_the_completed_side() {
 fn bytes_that_are_not_an_image_leave_no_file() {
     assert_eq!(refused("refusal").ok(), Some((Some(JpegError::NotJpeg), 0)));
 }
+
+#[test]
+fn a_missing_end_marker_leaves_the_completed_front_intact() {
+    let outcome = (|| {
+        let scratch = Scratch::create("truncated").ok()?;
+        let mut sink = DirectorySink::new(scratch.0.clone());
+        sink.append(0, Side::Front, &IMAGE).ok()?;
+        sink.finish(0, Side::Front, 9856).ok()?;
+        let partial = IMAGE.strip_suffix(&[0xD9])?;
+        sink.append(0, Side::Back, partial).ok()?;
+        assert!(matches!(
+            sink.finish(0, Side::Back, 9856),
+            Err(SinkError::Image(JpegError::Truncated))
+        ));
+        let front = scratch.0.join("sheet-001-front.jpg");
+        assert_eq!(fs::read(&front).ok()?, corrected());
+        assert_eq!(sink.written(), [front]);
+        Some(fs::read_dir(&scratch.0).ok()?.count())
+    })();
+    assert_eq!(outcome, Some(1));
+}

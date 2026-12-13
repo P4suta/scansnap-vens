@@ -52,3 +52,20 @@ fn a_usage_error_exits_with_status_2_and_names_the_argument() {
         Some((Some(2), true, Vec::new()))
     );
 }
+
+#[test]
+fn version_prints_the_package_version_without_listening() {
+    assert_eq!(
+        vensd(&["--version"]).map(|output| (
+            output.status.code(),
+            text(&output.stdout),
+            output.stderr
+        )),
+        Some((
+            Some(0),
+            format!("vensd {}\n", env!("CARGO_PKG_VERSION")),
+            Vec::new()
+        ))
+    );
+    assert!(vens_daemon::invocation::USAGE.contains("--version"));
+}

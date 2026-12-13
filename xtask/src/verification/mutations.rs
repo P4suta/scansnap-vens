@@ -28,9 +28,28 @@ const TARGETS: &[Target] = &[
     Target::file("crates/vens-core/src/image.rs"),
     Target::file("crates/vens-core/src/jpeg.rs"),
     Target::file("crates/vens-core/src/scan.rs"),
+    Target::file("crates/vens-core/src/command.rs"),
+    Target::within(
+        "crates/vens-core/src/control.rs",
+        r"\b(Greeting|Reserve|ReserveReply|Release|ReleaseReply)\b",
+    ),
+    Target::file("crates/vens-core/src/discovery.rs"),
+    Target::file("crates/vens-core/src/keepalive.rs"),
+    Target::file("crates/vens-core/src/sense.rs"),
+    Target::file("crates/vens-core/src/status.rs"),
+    Target::file("crates/vens-core/src/trigger.rs"),
     Target::file("crates/vens-net/src/scan.rs"),
     Target::file("crates/vens-net/src/session.rs"),
     Target::within("crates/vens-net/src/host.rs", r"\bDirectorySink\b"),
+    Target::file("crates/vens-net/src/channel.rs"),
+    Target::within(
+        "crates/vens-net/src/operation.rs",
+        r"\bReservationLiveness\b",
+    ),
+    Target::file("crates/vens-cli/src/command.rs"),
+    Target::file("crates/vens-cli/src/invocation.rs"),
+    Target::file("crates/vens-cli/src/report.rs"),
+    Target::file("crates/vens-daemon/src/invocation.rs"),
     Target::file("crates/vens-daemon/src/capture.rs"),
     Target::within("crates/vens-daemon/src/button.rs", r"\bsave\b"),
     Target::file("crates/vens-daemon/src/job.rs"),
@@ -43,6 +62,7 @@ const TARGETS: &[Target] = &[
         r"\b(Reply|PendingReplies)\b",
     ),
     Target::file("crates/vens-escl/src/bridge.rs"),
+    Target::file("crates/vens-escl/src/settings.rs"),
 ];
 
 pub(super) fn select(name: Option<&str>) -> io::Result<Vec<&'static Target>> {

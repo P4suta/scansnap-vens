@@ -78,6 +78,24 @@ fn help_shows_from_any_position() {
 }
 
 #[test]
+fn short_help_works_for_both_forms_of_the_daemon() {
+    assert_eq!(
+        [run(&["-h"]), run(&["avahi-service", "-h"])],
+        [Ok(Invocation::Help), Ok(Invocation::Help)]
+    );
+    assert!(USAGE.contains("-h, --help"));
+}
+
+#[test]
+fn a_daemon_option_does_not_take_another_flag_as_its_value() {
+    for option in ["--port", "--uuid", "--address", "--consume"] {
+        for value in ["-h", "--help", "--address", ""] {
+            assert_eq!(run(&[option, value]), Err(UsageError::MissingValue(option)));
+        }
+    }
+}
+
+#[test]
 fn each_usage_error_names_its_problem() {
     let errors = [
         run(&["--port"]),

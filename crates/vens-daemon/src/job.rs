@@ -20,7 +20,7 @@ use vens_net::{
 /// Gives the handoff enough time for a keepalive retry round.
 pub(crate) const CREATION_HEADROOM_MILLIS: u64 = 2_000;
 
-/// What the job thread tells the owner, in order: a refusal, or the reserve, each page, and the end.
+/// The job thread reports a refusal or sends the reservation, each page, and the outcome in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobEvent {
     Reserved,
@@ -41,7 +41,7 @@ pub enum JobEvent {
     },
 }
 
-/// Carries the events of the job thread to the owner.
+/// Delivers job events to the server.
 pub trait Report {
     fn report(&mut self, event: JobEvent);
 
@@ -70,7 +70,7 @@ impl<T: Report> PageSink for Pages<'_, T> {
 
     fn finish(&mut self, _: u32, side: scan::Side, height: u16) -> Result<(), JpegError> {
         let mut page = mem::take(&mut self.image);
-        jpeg::set_height(&mut page, height)?;
+        jpeg::finish_page(&mut page, height)?;
         let side = match side {
             scan::Side::Front => Side::Front,
             scan::Side::Back => Side::Back,
@@ -227,17 +227,16 @@ where
     if !reserved.renew_for(CREATION_HEADROOM_MILLIS) {
         return refuse_expiring(reserved, report);
     }
-    if !report.created(|| {
-        let _ = reserved.renew_for(0);
-    }) {
+    let mut live = true;
+    if !report.created(|| live = reserved.renew_for(0)) {
         return abandon_reserved(reserved, report);
     }
-    if !reserved.renew_for(0) {
+    if !live || !reserved.renew_for(0) {
         let release = reserved.release();
         return report.report(JobEvent::Finished {
             ending: Ending::Failed(Fault::Scanner),
             detail: Some(format!(
-                "reservation expired during job creation; release: {release:?}"
+                "the reservation expired during job creation.\nNo sheet was fed.\nStart a new scan.\nrelease: {release:?}"
             )),
         });
     }

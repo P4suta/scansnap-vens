@@ -1,0 +1,190 @@
+use super::{FrameSize, finish_page, frame_size};
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn frame_fields() {
+    use super::{JpegError, components, set_height};
+
+    let mut bytes: [u8; 15] = kani::any();
+    bytes[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    kani::assume((0xc0..=0xc2).contains(&bytes[3]));
+    let length: usize = kani::any();
+    kani::assume(length <= bytes.len());
+    let original = bytes;
+    let declared = u16::from_be_bytes([original[4], original[5]]);
+    let field = |end: usize| {
+        if length < 2 {
+            Err(JpegError::NotJpeg)
+        } else if length < 6 {
+            Err(JpegError::Truncated)
+        } else if declared < 11 {
+            Err(JpegError::InvalidSegment { offset: 2 })
+        } else if length < end {
+            Err(JpegError::Truncated)
+        } else {
+            Ok(())
+        }
+    };
+    let frame = &mut bytes[..length];
+    let expected_size = field(11).map(|()| FrameSize {
+        height: u16::from_be_bytes([original[7], original[8]]),
+        width: u16::from_be_bytes([original[9], original[10]]),
+    });
+    assert!(
+        frame_size(frame) == expected_size,
+        "frame size must respect the declared length and available dimensions"
+    );
+    assert!(
+        components(frame) == field(12).map(|()| original[11]),
+        "component count must fit within a valid frame header"
+    );
+    let height: u16 = kani::any();
+    let result = set_height(frame, height);
+    assert!(
+        result == field(9),
+        "height correction requires a complete field in a valid header"
+    );
+    let probe: usize = kani::any();
+    kani::assume(probe < bytes.len());
+    let expected = match probe {
+        7 if result.is_ok() => height.to_be_bytes()[0],
+        8 if result.is_ok() => height.to_be_bytes()[1],
+        _ => original[probe],
+    };
+    assert!(
+        bytes[probe] == expected,
+        "height correction must preserve all other bytes"
+    );
+    kani::cover!(
+        length == 15 && declared == 10,
+        "one byte short of a component"
+    );
+    kani::cover!(declared == 11 && length == 8, "half a height field");
+    kani::cover!(
+        declared == 11 && length == 9 && result.is_ok(),
+        "complete height field"
+    );
+    kani::cover!(
+        declared == 11 && length == 11,
+        "width before component count"
+    );
+    kani::cover!(
+        declared == 11 && length == 12 && original[3] == 0xc1,
+        "extended frame count"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn jpeg_height() {
+    let mut page: [u8; 25] = kani::any();
+    page[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    kani::assume((0xc0..=0xc2).contains(&page[3]));
+    page[21..].copy_from_slice(&[0xff, 0xd9, 0, 0]);
+    let original = page;
+    let height: u16 = kani::any();
+    let declared = u16::from_be_bytes([page[4], page[5]]);
+    let width = u16::from_be_bytes([page[9], page[10]]);
+    let count = u16::from(page[11]);
+    let fits = (1..=3).contains(&count) && declared == 8 + 3 * count;
+    let valid = fits && width != 0 && height != 0;
+    let result = finish_page(&mut page, height);
+    assert_eq!(result.is_ok(), valid);
+    if valid {
+        assert_eq!(frame_size(&page), Ok(FrameSize { width, height }));
+    }
+    let index: usize = kani::any();
+    kani::assume(index < page.len());
+    match index {
+        7 if valid => assert_eq!(page[index], height.to_be_bytes()[0]),
+        8 if valid => assert_eq!(page[index], height.to_be_bytes()[1]),
+        _ => assert_eq!(page[index], original[index]),
+    }
+    kani::cover!(valid && count == 1 && height == 1, "minimum grayscale page");
+    kani::cover!(
+        valid && count == 3 && height == 65535,
+        "maximum color height"
+    );
+    kani::cover!(count == 3 && declared == 11, "short component table");
+    kani::cover!(fits && width == 0 && height > 0, "zero width");
+    kani::cover!(valid && index == 24, "padding preserved");
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn jpeg_truncation() {
+    // A comment may contain an end marker that doesn't belong to the page.
+    let mut page = [
+        0xff, 0xd8, 0xff, 0xfe, 0, 4, 0xff, 0xd9, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0,
+        0xff, 0xd9,
+    ];
+    let size: usize = kani::any();
+    kani::assume(size <= page.len());
+    let high: u8 = kani::any();
+    let low: u8 = kani::any();
+    page[21] = high;
+    page[22] = low;
+    let original = page;
+    let valid = size == 23 && (high, low) == (0xff, 0xd9);
+    assert_eq!(finish_page(&mut page[..size], 1000).is_ok(), valid);
+    let probe: usize = kani::any();
+    kani::assume(probe < page.len());
+    if valid {
+        assert_eq!([page[13], page[14]], [3, 232]);
+    }
+    if !valid || !matches!(probe, 13 | 14) {
+        assert_eq!(page[probe], original[probe]);
+    }
+    kani::cover!(size == 8, "comment end marker");
+    kani::cover!(size == 22 && high == 0xff, "split end marker");
+    kani::cover!(
+        size == 23 && high != 0xff && low == 0xd9,
+        "wrong marker prefix"
+    );
+    kani::cover!(valid, "complete page after comment");
+}
+
+// An arbitrary short input can contain a minimal frame and a preceding empty segment.
+#[kani::proof]
+#[kani::unwind(9)]
+fn short_jpeg_inputs() {
+    let mut bytes: [u8; 21] = kani::any();
+    let size: usize = kani::any();
+    let probe: usize = kani::any();
+    kani::assume(size <= bytes.len() && probe < bytes.len());
+    let before = bytes;
+    let height: u16 = kani::any();
+    let result = finish_page(&mut bytes[..size], height);
+    if result.is_err() {
+        assert_eq!(bytes[probe], before[probe]);
+        kani::cover!(size == 0, "empty image stays unchanged");
+        kani::cover!(
+            size == 21 && before[0..2] == [255, 216],
+            "damaged image stays unchanged"
+        );
+        return;
+    }
+
+    assert!(height != 0);
+    assert!(size >= 17);
+    assert_eq!(&before[..2], &[0xff, 0xd8]);
+    let marker = if (0xc0..=0xc2).contains(&before[3]) {
+        2
+    } else {
+        6
+    };
+    if marker == 6 {
+        assert_eq!(size, 21);
+        assert_eq!([before[2], before[4], before[5]], [0xff, 0, 2]);
+    }
+    assert_eq!(before[marker], 0xff);
+    assert!((0xc0..=0xc2).contains(&before[marker + 1]));
+    let position = marker + 5;
+    assert_eq!([bytes[position], bytes[position + 1]], height.to_be_bytes());
+    assert_ne!([bytes[position + 2], bytes[position + 3]], [0, 0]);
+    if probe != position && probe != position + 1 {
+        assert_eq!(bytes[probe], before[probe]);
+    }
+    kani::cover!(size == 17, "minimal frame and end marker");
+    kani::cover!(marker == 6, "empty segment before short frame");
+}

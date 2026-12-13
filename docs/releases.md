@@ -34,16 +34,59 @@ The first build downloads the tools and locked dependencies.
 After the workspace checks, the runner starts one container at a time without network access.
 Each container has limits of two CPUs, 2 GiB of memory, and 900 seconds.
 
-The [Kani proofs](../xtask/src/verification/proof.rs) check page wraparound, sequence exhaustion, image identifiers, both 100-retry limits, duplex order, and sheet counts.
-The identifier proof covers empty replies, short prefixes, complete prefixes, and a one-byte payload.
-The [transfer proofs](../crates/vens-escl/src/bridge/transfer/proofs.rs) cover up to six operations after reservation with two queue slots.
-The first three operations establish agreement with an independent queue model.
-The next three start from any state that satisfies the agreement and count bounds.
-The proofs check successful write counts and retry order.
-Kani must reach each named boundary case and pass its loop unwinding checks.
-An exhaustive test then compares the bridge with the model through 12 operations for both simplex and duplex jobs.
+### What the local checks cover
 
-Finally, [cargo-mutants](../xtask/src/verification/mutations.rs) changes the read, storage, and transfer paths in groups of up to 20 mutations.
+The runner compares the [proof list](../xtask/src/verification/proof.rs) with `cargo kani list` in each of `vens-core`, `vens-net`, `vens-escl`, `vens-cli`, and `vens-daemon`.
+A full run rejects a missing or unregistered proof.
+Kani must reach each named boundary case and pass its loop unwinding checks.
+
+The [job proofs](../crates/vens-core/src/job/proofs.rs) check [page wraparound](../crates/vens-core/src/scan/proofs.rs), sequence exhaustion, both 100-retry limits, side order, sheet counts, and cleanup.
+They check the feed sensors, registered host, final chunk, sense data, and page height before the next side or sheet.
+If a request for error details fails, the job sends an end command only after the scanner has accepted the start command.
+The identifier proof varies the reply length from zero to 3,145,792 bytes, the two prefix bytes, and the first payload byte.
+It checks the start address and length of the data that the job passes to storage.
+The dimension check covers the same range of reply lengths and varies the first 34 bytes.
+Only 32-byte and 34-byte replies with a height from 1 to 65,535 lines can finish a page.
+The [image checks](../crates/vens-core/src/jpeg/proofs.rs) cover arbitrary inputs through 21 bytes and selected longer frame layouts.
+For each supported frame marker, they check every declared frame length and each input prefix through the first component.
+The field readers and height correction reject frames that declare fewer than 11 bytes.
+Before delivery, the page checks also verify the length of the component table and the end marker.
+They don't decode compressed pixels.
+
+The network checks cover discovery, reservation replies, command headers, [receive capacity](../crates/vens-net/src/channel/proofs.rs), and [release after a job](../crates/vens-net/src/session/proofs.rs).
+The [request check](../crates/vens-core/src/command/proofs.rs) compares all 64 header bytes for 6-byte, 10-byte, and 12-byte commands.
+For each sheet and side, the page check follows the image and dimension requests through encoding.
+It checks the page identifier, side, sequence number, and transfer sizes in the transmitted bytes.
+The release proof starts with a scan result and uses a scripted stream.
+It checks that a release failure preserves the original sheet count or scan error.
+Other proofs check button events, the last 16 press identifiers, keepalive retries, and the 30-second reservation deadline.
+The check also verifies that a late reply can't renew an expired reservation.
+The [keepalive checks](../crates/vens-core/src/keepalive/proofs.rs) cover the first send and a second poll after an answer for any nondecreasing pair of 64-bit timestamps.
+They check the exact round number for the first three rounds and a gap of `u64::MAX` milliseconds.
+A separate check varies both round numbers to verify the retry interval, the three attempts per round, and the reset after a round change.
+
+The [transfer proofs](../crates/vens-escl/src/bridge/transfer/proofs.rs) compare the behavior of a bridge with two queue slots to an independent model.
+The first two checks cover up to six operations after reservation.
+A separate induction step starts in any matching scanning state and checks that one permitted operation preserves agreement.
+The operations include a new page, a request for the next page, a successful write, and a failed write that returns the page for retry.
+The checks track order, pending pages, losses, and successful writes.
+An exhaustive test also compares 388,440 paths through 12 operations for simplex and duplex jobs.
+
+The [queue proof](../crates/vens-escl/src/bridge/proofs.rs) checks one insertion or removal at production capacity with an arbitrary head, length, and slot.
+The [lifecycle checks](../crates/vens-escl/src/bridge/transfer/lifecycle.rs) cover cancellation, delayed writes, faults, and the 10-second and 60-second deadlines.
+They check that a second job can't displace a pending page.
+When two readers wait, only the second can receive a page or the end of the job.
+Other checks cover job identifiers, requests for a different job, and combinations of omitted, supported, and representative unsupported scan settings.
+These checks complement the [emulator and hardware runs](adr/verify-with-an-emulator-and-explicit-hardware-runs.md).
+
+The [recovery check](../crates/vens-cli/src/report/proofs.rs) compares the number of saved images with the sheet count after a release or trace write failure.
+It checks the sheet number to reload or resume from for every positive file count.
+The [button capture check](../crates/vens-daemon/src/capture/proofs.rs) compares the page count and total image size to the limits of 256 sides and 256 MiB.
+For all 256 pages, the PDF check verifies that the page, image, and content stream use distinct references.
+It checks for conflicts with earlier pages, the catalog, and the page tree.
+The emulator checks that a stack of 128 duplex sheets produces one document and a larger stack leaves none.
+
+Finally, [cargo-mutants](../xtask/src/verification/mutations.rs) changes the discovery, scan, storage, command, and transfer paths in groups of up to 20 mutations.
 Each group runs tests from the scanner libraries, both commands, and the emulator.
 Missing targets, surviving mutations, timeouts, and incomplete results fail local verification.
 Mutations that fail to compile count as unviable.

@@ -242,8 +242,17 @@ fn next_document_returns_requested_sides_in_feed_order() {
 
 #[test]
 fn a_page_mismatch_aborts_the_job_after_three_ordered_images() {
+    check_aborted_transfer(vens_emulator::repeated_front());
+}
+
+#[test]
+fn an_incomplete_jpeg_aborts_the_job_after_three_ordered_images() {
+    check_aborted_transfer(vens_emulator::incomplete_back());
+}
+
+fn check_aborted_transfer(recording: Option<Vec<Event>>) {
     let result = (|| {
-        let (port, _log) = start(Vec::from([vens_emulator::repeated_front()?]))?;
+        let (port, _log) = start(Vec::from([recording?]))?;
         let created = post(port, "/eSCL/ScanJobs", SETTINGS)?;
         let next = format!("{}/NextDocument", created.field("location")?);
         let mut tags = Vec::new();

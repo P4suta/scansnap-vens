@@ -26,6 +26,7 @@ fn aligned(run: &Run) -> bool {
     job.id == run.id
         && job.sides == sides
         && job.delivered == model.completed
+        && job.lost == model.lost
         && job.touched == super::NOW
         && job.fault_until.is_none()
         && job.fault_writes == 0
@@ -67,10 +68,7 @@ fn transfer_order() {
     kani::cover!(!run.duplex && run.fed >= 2, "simplex feed");
 }
 
-// Any aligned state after the first three operations can enter the second segment.
-#[kani::proof]
-#[kani::unwind(17)]
-fn transfer_continuation() {
+fn aligned_run() -> Run {
     let Some(mut run) = Run::reserved(kani::any()) else {
         panic!("missing job");
     };
@@ -84,7 +82,7 @@ fn transfer_continuation() {
         waiter: model.waiting.then_some(()),
     };
     job.delivered = model.completed;
-    job.lost = kani::any();
+    job.lost = model.lost;
     job.transfer = match (model.writing, model.assigned) {
         (true, _) => Transfer::Writing,
         (false, Some(page)) => Transfer::Retry(page),
@@ -97,7 +95,16 @@ fn transfer_continuation() {
         [model.second, model.first]
     };
     job.pages.len = usize::from(model.first.is_some()) + usize::from(model.second.is_some());
-    kani::assume(aligned(&run) && run.fed <= 3 && run.model.completed <= 1);
+    kani::assume(aligned(&run));
+    run
+}
+
+// Any aligned state after the first three operations can enter the second segment.
+#[kani::proof]
+#[kani::unwind(17)]
+fn transfer_continuation() {
+    let run = aligned_run();
+    kani::assume(run.fed <= 3 && run.model.completed <= 1);
     let failed_first = run.fed == 1
         && !run.model.writing
         && run.model.assigned == Some(1)
@@ -113,4 +120,101 @@ fn transfer_continuation() {
     );
     kani::cover!(run.model.completed == 2, "two successful writes");
     kani::cover!(run.model.pending() == 3, "in flight with full queue");
+}
+
+// `transfer_order` checks the initial agreement.
+// One permitted action preserves the agreement regardless of the history length.
+#[kani::proof]
+#[kani::unwind(17)]
+fn transfer_invariant() {
+    use crate::bridge::Side;
+
+    let run = aligned_run();
+    let action: Action = kani::any();
+    kani::assume(run.accepts(action));
+    let side = if kani::any() { Side::Front } else { Side::Back };
+    let page: u8 = kani::any();
+    let completed = run.model.completed;
+    let lost = run.model.lost;
+    let full = run.model.second.is_some();
+    let wanted = run.duplex || side == Side::Front;
+    let overflowing = matches!(action, Action::Feed) && wanted && full;
+    let retry =
+        matches!(action, Action::Next) && !run.model.writing && run.model.assigned.is_some();
+
+    let next = run.apply(action, side, page);
+    assert!(aligned(&next));
+    let written = matches!(action, Action::Success);
+    assert_eq!(
+        next.model.completed,
+        if written && completed < u32::MAX {
+            completed + 1
+        } else {
+            completed
+        }
+    );
+    assert_eq!(
+        next.model.lost,
+        if overflowing && lost < u32::MAX {
+            lost + 1
+        } else {
+            lost
+        }
+    );
+    kani::cover!(retry && full, "retry ahead of two successors");
+    kani::cover!(overflowing && lost == 1, "second lost page");
+    kani::cover!(overflowing && lost == u32::MAX, "saturated loss count");
+    kani::cover!(written && completed == u32::MAX, "saturated delivery count");
+    kani::cover!(
+        matches!(action, Action::Feed) && !wanted && full,
+        "simplex skips full queue"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(17)]
+fn foreign_job() {
+    use super::request;
+    use crate::bridge::{Effect, Input, Moment, Request, Response};
+    use crate::uuid::Uuid;
+
+    let mut run = aligned_run();
+    let id = Uuid::from_bytes(kani::any());
+    kani::assume(id != run.id);
+    let now = Moment::from_millis(kani::any());
+    let operation: u8 = kani::any();
+    let input = match operation {
+        0 => request(Request::NextDocument(id)),
+        1 => request(Request::DeleteJob(id)),
+        _ => Input::PageWritten {
+            id,
+            returned: kani::any(),
+        },
+    };
+    let (bridge, effects) = run.bridge.handle(input, now);
+    if operation < 2 {
+        assert!(matches!(
+            effects.0,
+            [
+                Some(Effect::Reply {
+                    response: Response::NotFound,
+                    ..
+                }),
+                None
+            ]
+        ));
+    } else {
+        assert!(matches!(effects.0, [None, None]));
+    }
+    run.bridge = bridge;
+    assert!(aligned(&run));
+    kani::cover!(
+        operation == 0 && run.model.first.is_some(),
+        "foreign read with a queued page"
+    );
+    kani::cover!(
+        operation == 1 && run.model.waiting,
+        "foreign deletion with a waiting reader"
+    );
+    kani::cover!(operation > 1 && run.model.writing, "stale page completion");
 }
