@@ -1,0 +1,91 @@
+mod proof;
+
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    process::Command,
+};
+
+const ROOT: &str = "target/scan-verification";
+
+struct Image {
+    id: String,
+    _lock: File,
+}
+
+fn output(command: &mut Command) -> io::Result<String> {
+    let result = command.output()?;
+    if !result.status.success() {
+        let mut log = io::stderr().lock();
+        log.write_all(&result.stdout)?;
+        log.write_all(&result.stderr)?;
+        return Err(io::Error::other(format!(
+            "{command:?} failed with {}",
+            result.status
+        )));
+    }
+    String::from_utf8(result.stdout).map_err(io::Error::other)
+}
+
+impl Image {
+    fn build() -> io::Result<Self> {
+        fs::create_dir_all(ROOT)?;
+        let lock = File::create(format!("{ROOT}/run.lock"))?;
+        lock.try_lock().map_err(io::Error::other)?;
+        let digest = output(Command::new("docker").args([
+            "buildx",
+            "build",
+            "--load",
+            "--quiet",
+            "--provenance=false",
+            "--resource",
+            "memory=2g",
+            "--resource",
+            "memory-swap=2g",
+            "--resource",
+            "cpu-quota=200000",
+            "--resource",
+            "cpu-period=100000",
+            "--file",
+            "verification/scan/Dockerfile",
+            ".",
+        ]))?;
+        let id = digest.trim();
+        if !id.strip_prefix("sha256:").is_some_and(|hash| {
+            hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) {
+            return Err(io::Error::other("missing verification image digest"));
+        }
+        Ok(Self {
+            id: id.to_owned(),
+            _lock: lock,
+        })
+    }
+
+    fn run(&self) -> Command {
+        let mut command = Command::new("docker");
+        command
+            .args([
+                "run",
+                "--pull=never",
+                "--rm",
+                "--init",
+                "--network=none",
+                "--cpus=2",
+                "--memory=2g",
+                "--memory-swap=2g",
+                "--pids-limit=256",
+            ])
+            .arg(&self.id);
+        command
+    }
+}
+
+pub(crate) fn prove(name: Option<&str>) -> io::Result<()> {
+    let proofs = proof::select(name)?;
+    let image = Image::build()?;
+    for proof in proofs {
+        proof.check(&image)?;
+    }
+    Ok(())
+}

@@ -7,12 +7,20 @@ const REDACT_CAPTURE: &str = "redact-capture";
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Gate(Task),
+    Prove(Option<String>),
     RedactCapture { raw: PathBuf, fixture: PathBuf },
 }
 
 impl Command {
     pub(crate) fn parse(arguments: impl Iterator<Item = String>) -> Result<Self, UsageError> {
         let mut arguments = arguments.peekable();
+        if arguments.next_if(|name| name == "prove").is_some() {
+            let proof = arguments.next().filter(|name| !name.is_empty());
+            return match arguments.next() {
+                Some(extra) => Err(UsageError::Trailing(extra)),
+                None => Ok(Self::Prove(proof)),
+            };
+        }
         if arguments.peek().map(String::as_str) != Some(REDACT_CAPTURE) {
             return Task::parse(arguments).map(Self::Gate);
         }

@@ -55,3 +55,19 @@ fn an_unknown_task_fails_and_names_it() {
             && String::from_utf8_lossy(&output.stderr).contains("unknown task: deploy")
     }));
 }
+
+fn refusal(arguments: &[&str]) -> String {
+    Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(arguments)
+        .output()
+        .ok()
+        .filter(|output| !output.status.success())
+        .map_or_else(String::new, |output| {
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        })
+}
+
+#[test]
+fn an_unknown_proof_never_starts_a_different_harness() {
+    assert_eq!(refusal(&["prove", "cycle"]), "unknown proof cycle\n");
+}

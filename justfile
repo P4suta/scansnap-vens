@@ -9,6 +9,9 @@ default:
 check:
     cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- check
 
+prove proof="":
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- prove {{ quote(proof) }}
+
 fmt:
     cargo fmt --all
 
