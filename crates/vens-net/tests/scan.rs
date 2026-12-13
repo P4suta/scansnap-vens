@@ -384,3 +384,28 @@ fn a_stream_failure_stops_the_scan_with_its_cause() {
         Some(Err(ScanError::Channel(ChannelError::Port(Closed))))
     );
 }
+
+#[test]
+fn a_disconnect_inside_the_back_image_keeps_only_the_complete_front() {
+    let mut replies = setup();
+    let mut back = frame(CHECK, &[1, 0, 0xff, 0xd8]);
+    assert_eq!(back.pop(), Some(0xd8));
+    replies.extend([
+        frame(GOOD, &[]),
+        frame(CHECK, &[0, 0, 0xff, 0xd8]),
+        frame(GOOD, &sense(END_OF_SIDE)),
+        frame(GOOD, &pixel_size(9856)),
+        back,
+    ]);
+    assert_eq!(
+        scan(&replies, None).map(|(outcome, _, pages)| (outcome, pages)),
+        Some((
+            Err(ScanError::Channel(ChannelError::Port(Closed))),
+            [
+                Page::Append(0, Side::Front, [0xff, 0xd8].to_vec()),
+                Page::Finish(0, Side::Front, 9856),
+            ]
+            .to_vec()
+        ))
+    );
+}
