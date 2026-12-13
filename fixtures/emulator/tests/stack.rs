@@ -85,6 +85,52 @@ fn a_repeated_front_requires_sense_before_ending_and_releasing() {
 }
 
 #[test]
+fn an_incomplete_back_ends_the_job_after_measurement_and_releases_the_scanner() {
+    use vens_core::jpeg::JpegError;
+    use vens_net::{
+        scan::ScanError,
+        session::{JobFailure, SessionError},
+    };
+
+    let observed = vens_emulator::incomplete_back().and_then(|recording| {
+        let run = replay_session(&recording, HOST_ADDRESS)?;
+        let recorded = recording
+            .iter()
+            .filter(|event| event.channel != Channel::Discovery);
+        let sent = run
+            .order
+            .iter()
+            .filter(|event| event.direction == Direction::Sent)
+            .filter_map(|event| match event.channel {
+                Channel::Command => event.bytes.get(48).copied(),
+                Channel::Control => event.bytes.get(11).copied(),
+                Channel::Discovery => None,
+            })
+            .collect::<Vec<_>>();
+        Some((
+            run.outcome,
+            run.images.len(),
+            run.finished,
+            run.order.iter().eq(recorded),
+            sent.ends_with(&[0x28, 3, 0x28, 0xd6, 0x12]),
+        ))
+    });
+    assert_eq!(
+        observed,
+        Some((
+            Err(SessionError::Job(JobFailure::Scan {
+                failure: ScanError::Sink(JpegError::Truncated),
+                release: Ok(()),
+            })),
+            3,
+            (true, true),
+            true,
+            true
+        ))
+    );
+}
+
+#[test]
 fn only_the_first_side_waits_through_busy_replies() {
     let pauses = replay_session(&events(), HOST_ADDRESS).map(|replayed| replayed.pauses);
     let busy = pauses

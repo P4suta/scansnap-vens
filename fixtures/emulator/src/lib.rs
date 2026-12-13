@@ -46,12 +46,19 @@ pub fn repeated_front() -> Option<Vec<Event>> {
 #[must_use]
 pub fn incomplete_back() -> Option<Vec<Event>> {
     let mut events = marked_stack()?;
-    let image = events
+    let (back, image) = events
         .iter_mut()
-        .find(|event| event.bytes.starts_with(&[3, 0, 0xff, 0xd8]))?;
+        .enumerate()
+        .find(|(_, event)| event.bytes.starts_with(&[3, 0, 0xff, 0xd8]))?;
     let [.., 0xff, last @ 0xd9] = image.bytes.as_mut_slice() else {
         return None;
     };
     *last = 0;
+    let mut commands = events.iter().enumerate().skip(back).filter(|(_, event)| {
+        event.channel == Channel::Command && event.direction == Direction::Sent
+    });
+    let (feed, _) = commands.find(|(_, event)| event.bytes.get(48) == Some(&0xe0))?;
+    let (end, _) = commands.find(|(_, event)| event.bytes.get(48) == Some(&0xd6))?;
+    events.drain(feed..end);
     Some(events)
 }
