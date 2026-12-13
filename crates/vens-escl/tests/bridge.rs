@@ -759,16 +759,20 @@ fn a_no_paper_hint_requires_a_written_response() {
         else {
             return None;
         };
-        let before = status_of(&refused, 3)?.adf;
-        let (observed, _) = refused.handle(
-            Input::ObservationWritten {
-                id,
-                observation: Observation::NoPaper,
-                success: true,
-            },
-            Moment::from_millis(4),
-        );
-        Some((before, status_of(&observed, 5)?.adf))
+        let after_write = |id, success| {
+            let (observed, _) = refused.clone().handle(
+                Input::ObservationWritten {
+                    id,
+                    observation: Observation::NoPaper,
+                    success,
+                },
+                Moment::from_millis(4),
+            );
+            status_of(&observed, 5)
+        };
+        assert_eq!(after_write(id, false), IDLE);
+        assert_eq!(after_write(OTHER, true), IDLE);
+        Some((status_of(&refused, 3)?.adf, after_write(id, true)?.adf))
     })();
     assert_eq!(
         states.map(|(before, after)| (before != AdfState::Empty, after)),
