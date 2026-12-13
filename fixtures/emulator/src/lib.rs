@@ -4,3 +4,35 @@ pub mod network;
 pub mod redact;
 pub mod replay;
 pub mod session;
+
+use vens_net::trace::{self, Channel, Direction, Event};
+
+/// Marks the six synthetic images in feed order inside their JPEG comments.
+#[must_use]
+pub fn marked_stack() -> Option<Vec<Event>> {
+    let mut events = trace::parse(include_str!("../traces/three-duplex-sheets.trace")).ok()?;
+    let mut tags = b"ABCDEF".iter();
+    for event in &mut events {
+        if let [_, 0, 0xff, 0xd8, 0xff, 0xfe, 0, 0x11, tag, ..] = event.bytes.as_mut_slice() {
+            *tag = *tags.next()?;
+        }
+    }
+    tags.next().is_none().then_some(events)
+}
+
+/// Repeats the front identifier on the second back and expects the host to end the job immediately.
+#[must_use]
+pub fn repeated_front() -> Option<Vec<Event>> {
+    let mut events = marked_stack()?;
+    let back = events
+        .iter()
+        .position(|event| event.bytes.starts_with(&[3, 0, 0xff, 0xd8]))?;
+    *events.get_mut(back)?.bytes.first_mut()? = 2;
+    let end = events.iter().position(|event| {
+        event.channel == Channel::Command
+            && event.direction == Direction::Sent
+            && event.bytes.get(48) == Some(&0xd6)
+    })?;
+    events.drain(back.checked_add(1)?..end);
+    Some(events)
+}

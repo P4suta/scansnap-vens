@@ -419,6 +419,42 @@ fn a_scanner_without_a_registered_host_is_explained() {
 }
 
 #[test]
+fn a_repeated_front_identifier_preserves_only_the_first_three_sides() {
+    let folder = Folder::new("repeated-front");
+    let path = folder.subfolder();
+    let result = vens_emulator::repeated_front().and_then(|frames| invoke(frames, folder.scan()));
+    let names = [
+        "sheet-001-front.jpg",
+        "sheet-001-back.jpg",
+        "sheet-002-front.jpg",
+    ];
+    let paths = names.map(|name| path.join(name));
+    let expected = format!(
+        "{}{}\n",
+        images(&path, 1),
+        path.join("sheet-002-front.jpg").display()
+    );
+    assert_eq!(
+        result,
+        Some(Output {
+            stdout: expected,
+            stderr: format!(
+                "vens: an image reply is malformed\nvens: the images above stay in {}; scan the remaining sheets again\n",
+                path.display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+    assert_eq!(Folder::names(&path).len(), 3);
+    for (file, tag) in paths.iter().zip(b"ABC") {
+        assert_eq!(
+            fs::read(file).ok().and_then(|image| image.get(6).copied()),
+            Some(*tag)
+        );
+    }
+}
+
+#[test]
 fn a_failure_after_saved_images_lists_them_and_says_where_they_stay() {
     let folder = Folder::new("jam");
     let jammed = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x01]);
