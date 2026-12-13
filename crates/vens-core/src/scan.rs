@@ -4,6 +4,7 @@ mod proofs;
 use crate::{
     Ipv4Address, MacAddress,
     command::{Cdb, Request},
+    sense::ALLOCATION_LENGTH,
     wire::put,
 };
 
@@ -59,7 +60,6 @@ const AUTOMATIC_LENGTH: u32 = 0xA543;
 
 const HARDWARE_STATUS_LENGTH: u8 = 0x30;
 const START_JOB_LENGTH: u8 = 0x08;
-const SENSE_LENGTH: u8 = 0x12;
 const IMAGE_CHUNK: u32 = 0x0030_0000;
 const PIXEL_SIZE: u8 = 0x80;
 const PIXEL_SIZE_LENGTH: u8 = 0x20;
@@ -302,8 +302,8 @@ impl Command {
     #[must_use]
     pub fn request_sense() -> Self {
         Self::bare(
-            Cdb::Six([REQUEST_SENSE, 0, 0, 0, SENSE_LENGTH, 0]),
-            u32::from(SENSE_LENGTH),
+            Cdb::Six([REQUEST_SENSE, 0, 0, 0, ALLOCATION_LENGTH, 0]),
+            u32::from(ALLOCATION_LENGTH),
         )
     }
 

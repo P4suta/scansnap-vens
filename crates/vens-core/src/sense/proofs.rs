@@ -3,7 +3,7 @@ use super::{Condition, SenseError, decode};
 #[kani::proof]
 #[kani::unwind(3)]
 fn sense_conditions() {
-    let bytes: [u8; 18] = kani::any();
+    let bytes: [u8; 19] = kani::any();
     let length: usize = kani::any();
     kani::assume(length <= bytes.len());
     let actual = decode(&bytes[..length]);
@@ -27,6 +27,33 @@ fn sense_conditions() {
         kani::cover!(bytes[0] == 0x72, "descriptor sense");
         return;
     }
+    let additional = bytes[7];
+    if !matches!(
+        (additional, length),
+        (6, 14) | (7, 15) | (8, 16) | (9, 17) | (10..=244, 18)
+    ) {
+        assert_eq!(
+            actual,
+            Err(SenseError::InvalidLength {
+                additional,
+                actual: length
+            })
+        );
+        kani::cover!(
+            additional == 5 && length == 18,
+            "qualifier outside declaration"
+        );
+        kani::cover!(additional == 10 && length == 17, "missing allocated byte");
+        kani::cover!(
+            additional == 245 && length == 18,
+            "sense exceeds standard limit"
+        );
+        return;
+    }
+    kani::cover!(
+        additional == 244 && length == 18,
+        "allocation limits returned bytes"
+    );
     let key = bytes[2] & 15;
     let code = bytes[12];
     let qualifier = bytes[13];

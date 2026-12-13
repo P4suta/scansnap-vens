@@ -89,6 +89,34 @@ fn only_current_fixed_format_sense_can_end_the_stack() {
 }
 
 #[test]
+fn a_no_paper_qualifier_must_belong_to_the_declared_sense_data() {
+    // SPC-3 sections 4.3.4.6 and 4.5.3 define the allocation limit and additional sense length.
+    for additional in 0..=u8::MAX {
+        let mut reply = sense(3, 0x80, 3);
+        reply[7] = additional;
+        let reply = [reply.as_slice(), &[0]].concat();
+        for length in 14..=19 {
+            let result = decode(reply.get(..length).unwrap_or_default());
+            let valid = matches!(
+                (additional, length),
+                (6, 14) | (7, 15) | (8, 16) | (9, 17) | (10..=244, 18)
+            );
+            if valid {
+                assert_eq!(result, Ok(Condition::NoPaper));
+            } else {
+                assert_eq!(
+                    result,
+                    Err(SenseError::InvalidLength {
+                        additional,
+                        actual: length
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn sense_data_shorter_than_the_qualifier_is_refused() {
     let data = sense(3, 0x80, 0x03);
     assert_eq!(
