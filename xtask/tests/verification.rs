@@ -184,6 +184,52 @@ fn an_interrupted_shard_cannot_pass_with_only_the_last_mutant_line() {
 }
 
 #[test]
+fn the_full_mutation_run_includes_the_scan_path_and_its_callers() {
+    let result = Fixture::new().and_then(|fixture| {
+        let run = fixture.run(&["mutants"], "", "1", "")?;
+        assert!(!run.status.success());
+        fs::read_to_string(fixture.0.path().join("commands"))
+    });
+    let commands = result.unwrap_or_default();
+    for (package, files) in [
+        ("vens-core", &["job", "image", "jpeg", "scan"][..]),
+        ("vens-net", &["scan", "session", "host"]),
+        (
+            "vens-daemon",
+            &["capture", "button", "job", "http", "server"],
+        ),
+        ("vens-escl", &["bridge"]),
+    ] {
+        for file in files {
+            let path = format!("--file crates/{package}/src/{file}.rs ");
+            assert!(
+                commands
+                    .lines()
+                    .any(|line| line.contains(&path) && line.ends_with("--list")),
+                "{path}"
+            );
+        }
+    }
+    for package in [
+        "vens-core",
+        "vens-net",
+        "vens-daemon",
+        "vens-escl",
+        "vens-cli",
+        "vens-emulator",
+    ] {
+        let caller = format!("--test-package {package} ");
+        assert!(
+            commands
+                .lines()
+                .filter(|line| line.ends_with("--list"))
+                .all(|line| line.contains(&caller)),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
 fn the_shard_must_account_for_each_viable_mutation_as_caught() {
     let report = |line: &str, total: &str| {
         format!(
