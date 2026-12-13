@@ -5,17 +5,52 @@ use super::{Image, output};
 pub(super) struct Proof {
     package: &'static str,
     harness: &'static str,
+    covers: &'static [&'static str],
 }
 
 const PROOFS: &[Proof] = &[
-    Proof::core("scan::proofs::page_cycle"),
-    Proof::core("job::proofs::sequence_exhaustion"),
-    Proof::core("job::proofs::image_identifiers"),
-    Proof::core("job::proofs::busy_limit"),
-    Proof::core("job::proofs::no_data_limit"),
-    Proof::core("job::proofs::sheet_order"),
-    Proof::bridge("bridge::transfer::proofs::transfer_order"),
-    Proof::bridge("bridge::transfer::proofs::transfer_continuation"),
+    Proof::core(
+        "scan::proofs::page_cycle",
+        &["last page", "page wrap", "sheet wrap"],
+    ),
+    Proof::core(
+        "job::proofs::sequence_exhaustion",
+        &["first chunk", "last increment", "sequence exhausted"],
+    ),
+    Proof::core(
+        "job::proofs::image_identifiers",
+        &[
+            "empty check condition",
+            "wrong final page",
+            "wrong sequence",
+            "final chunk",
+            "ordinary chunk",
+        ],
+    ),
+    Proof::core(
+        "job::proofs::busy_limit",
+        &["first busy retry", "last busy retry", "busy limit"],
+    ),
+    Proof::core(
+        "job::proofs::no_data_limit",
+        &["first data retry", "last data retry", "data limit"],
+    ),
+    Proof::core(
+        "job::proofs::sheet_order",
+        &["first sheet", "saturated sheet count"],
+    ),
+    Proof::bridge(
+        "bridge::transfer::proofs::transfer_order",
+        &["successful write", "failed write", "simplex feed"],
+    ),
+    Proof::bridge(
+        "bridge::transfer::proofs::transfer_continuation",
+        &[
+            "retry with queued successor",
+            "two successful writes",
+            "in flight with full queue",
+        ],
+    ),
 ];
 
 pub(super) fn select(name: Option<&str>) -> io::Result<&'static [Proof]> {
@@ -28,18 +63,43 @@ pub(super) fn select(name: Option<&str>) -> io::Result<&'static [Proof]> {
 }
 
 impl Proof {
-    const fn core(harness: &'static str) -> Self {
+    const fn core(harness: &'static str, covers: &'static [&'static str]) -> Self {
         Self {
             package: "vens-core",
             harness,
+            covers,
         }
     }
 
-    const fn bridge(harness: &'static str) -> Self {
+    const fn bridge(harness: &'static str, covers: &'static [&'static str]) -> Self {
         Self {
             package: "vens-escl",
             harness,
+            covers,
         }
+    }
+
+    fn complete(&self, log: &str) -> bool {
+        let checking = format!("Checking harness {}...", self.harness);
+        let count = self.covers.len();
+        let covered = format!("** {count} of {count} cover properties satisfied");
+        let mut lines = log.lines().map(str::trim);
+        let mut satisfied = Vec::new();
+        while let Some(line) = lines.next() {
+            if line == "- Status: SATISFIED" {
+                satisfied.push(lines.next().unwrap_or_default());
+            }
+        }
+        satisfied.len() == count
+            && self
+                .covers
+                .iter()
+                .all(|label| satisfied.contains(&format!("- Description: \"{label}\"").as_str()))
+            && log.lines().any(|line| line == checking)
+            && log.lines().any(|line| line.trim() == covered)
+            && log.lines().any(|line| line == "VERIFICATION:- SUCCESSFUL")
+            && log.lines().last()
+                == Some("Complete - 1 successfully verified harnesses, 0 failures, 1 total.")
     }
 
     pub(super) fn check(&self, image: &Image) -> io::Result<()> {
@@ -64,12 +124,7 @@ impl Proof {
             ]);
         }
         let log = output(&mut command)?;
-        if !log
-            .lines()
-            .any(|line| line == format!("Checking harness {}...", self.harness))
-            || !log.contains("VERIFICATION:- SUCCESSFUL")
-            || !log.contains("Complete - 1 successfully verified harnesses, 0 failures, 1 total.")
-        {
+        if !self.complete(&log) {
             return Err(io::Error::other(format!(
                 "incomplete proof {}",
                 self.harness
