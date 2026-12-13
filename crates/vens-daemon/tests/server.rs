@@ -215,6 +215,31 @@ fn a_whole_duplex_job_runs_over_http() {
 }
 
 #[test]
+fn a_page_mismatch_aborts_the_job_after_three_ordered_images() {
+    let result = (|| {
+        let (port, _log) = start(Vec::from([vens_emulator::repeated_front()?]))?;
+        let created = post(port, "/eSCL/ScanJobs", SETTINGS)?;
+        let next = format!("{}/NextDocument", created.field("location")?);
+        let mut tags = Vec::new();
+        for _ in 0..3 {
+            let page = get(port, &next)?;
+            assert_eq!(page.code, 200);
+            assert_eq!(page.field("content-type"), Some("image/jpeg"));
+            assert!(frame_size(&page.body).is_ok());
+            tags.push(*page.body.get(6)?);
+        }
+        let end = get(port, &next)?;
+        let status = get(port, "/eSCL/ScannerStatus")?;
+        Some((
+            tags,
+            end.code,
+            status.says("<pwg:JobState>Aborted</pwg:JobState>"),
+        ))
+    })();
+    assert_eq!(result, Some((b"ABC".to_vec(), 409, true)));
+}
+
+#[test]
 fn an_empty_chute_refuses_the_job_request_and_shows_in_the_status() {
     let checks = start([events(EMPTY_CHUTE)].to_vec()).and_then(|(port, _log)| {
         let refused = post(port, "/eSCL/ScanJobs", SETTINGS)?;
