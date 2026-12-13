@@ -215,6 +215,32 @@ fn a_whole_duplex_job_runs_over_http() {
 }
 
 #[test]
+fn next_document_returns_requested_sides_in_feed_order() {
+    for (duplex, expected) in [(true, &b"ABCDEF"[..]), (false, b"ACE")] {
+        let outcome = (|| {
+            let (port, _log) = start(Vec::from([vens_emulator::marked_stack()?]))?;
+            let settings = SETTINGS.replace(">true<", &format!(">{duplex}<"));
+            let created = post(port, "/eSCL/ScanJobs", &settings)?;
+            let next = format!("{}/NextDocument", created.field("location")?);
+            let mut tags = Vec::new();
+            for _ in expected {
+                let page = get(port, &next)?;
+                assert_eq!(page.code, 200);
+                tags.push(*page.body.get(6)?);
+            }
+            let end = get(port, &next)?;
+            let status = get(port, "/eSCL/ScannerStatus")?;
+            Some((
+                tags,
+                end.code,
+                status.says("<pwg:JobState>Completed</pwg:JobState>"),
+            ))
+        })();
+        assert_eq!(outcome, Some((expected.to_vec(), 404, true)));
+    }
+}
+
+#[test]
 fn a_page_mismatch_aborts_the_job_after_three_ordered_images() {
     let result = (|| {
         let (port, _log) = start(Vec::from([vens_emulator::repeated_front()?]))?;
