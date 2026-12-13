@@ -55,13 +55,29 @@ fn a_missing_destination_after_feeding_explains_how_to_retry() {
 
 #[test]
 fn a_misnumbered_back_leaves_no_partial_button_document() {
-    let result = vens_emulator::repeated_front().and_then(button_capture);
-    assert!(result.is_some_and(|(messages, count)| {
-        count == 0
-            && messages
-                .iter()
-                .any(|line| line.contains("PageMismatch") && line.contains("release: Ok"))
-    }));
+    for refused in [false, true] {
+        let result = vens_emulator::repeated_front().and_then(if refused {
+            refuse_release
+        } else {
+            button_capture
+        });
+        assert!(result.is_some_and(|(messages, count)| {
+            let log = messages.join("\n");
+            assert_eq!(count, 0);
+            assert!(
+                log.contains("expected image page ID 3, received 2."),
+                "{log}"
+            );
+            assert!(!log.contains("PageMismatch"), "{log}");
+            assert_eq!(
+                log.contains("release after the button scan failed"),
+                refused,
+                "{log}"
+            );
+            assert_eq!(log.contains("result -1"), refused, "{log}");
+            log.ends_with("No PDF was saved.\nRescan from the first sheet.")
+        }));
+    }
 }
 
 #[test]

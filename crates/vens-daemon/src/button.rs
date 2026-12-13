@@ -126,16 +126,29 @@ where
     if let Some(error) = run.keepalive_failure {
         log(&format!("keepalive failed: {error}"));
     }
+    let release_failed = |error: &ControlError<N::Error>| match error {
+        ControlError::Release(code) => {
+            log(&format!(
+                "release after the button scan failed with result {code}."
+            ));
+        }
+        ControlError::Port(error) => log(&format!("release after the button scan failed: {error}")),
+        ControlError::Frame(_) | ControlError::Greeting(_) | ControlError::Reserve(_) => {
+            log("release after the button scan failed because the reply was malformed.");
+        }
+    };
     let sheets = match &run.outcome {
         Ok(summary) => summary.sheets,
         Err(JobFailure::Release { failure, summary }) => {
-            log(&format!(
-                "release after the button scan failed: {failure:?}"
-            ));
+            release_failed(failure);
             summary.sheets
         }
-        Err(error @ JobFailure::Scan { failure, .. }) => {
-            log(&format!("the button scan failed: {error:?}"));
+        Err(JobFailure::Scan { failure, release }) => {
+            if let ScanError::Job(JobError::Chunk(error)) = failure {
+                log(&format!("the button scan failed: {error}"));
+            } else {
+                log(&format!("the button scan failed: {failure:?}"));
+            }
             match failure {
                 ScanError::Sink(CaptureError::Limit) => {
                     log("Split the stack into smaller batches.");
@@ -154,6 +167,9 @@ where
                     );
                 }
                 ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => {}
+            }
+            if let Err(error) = release {
+                release_failed(error);
             }
             return log("No PDF was saved.\nRescan from the first sheet.");
         }

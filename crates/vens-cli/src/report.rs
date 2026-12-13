@@ -11,7 +11,6 @@ use vens_core::{
     command::{ReplyHeaderError, ScsiStatus},
     control::{GreetingError, ReserveRefusal},
     discovery::{Availability, Password, SearchReply},
-    image::ChunkError,
     job::{JobError, Pause},
     sense::Condition,
     status::PaperPath,
@@ -330,15 +329,7 @@ fn job(error: JobError) -> String {
         JobError::Condition(reported) => condition(reported),
         JobError::Status(_) => "a status reply is malformed".to_owned(),
         JobError::Sense(_) => "an error report is malformed".to_owned(),
-        JobError::Chunk(ChunkError::PageMismatch { expected, actual }) => {
-            format!("expected image page ID {expected}, received {actual}.")
-        }
-        JobError::Chunk(ChunkError::SequenceMismatch { expected, actual }) => {
-            format!("expected image sequence number {expected}, received {actual}.")
-        }
-        JobError::Chunk(ChunkError::Truncated { expected, actual }) => {
-            format!("the image reply contained {actual} of {expected} prefix bytes.")
-        }
+        JobError::Chunk(error) => error.to_string(),
         JobError::PixelSize(_) => "a page size reply is malformed".to_owned(),
         JobError::HeightOutOfRange { lines } => {
             format!(
