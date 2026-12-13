@@ -20,7 +20,7 @@ pub fn marked_stack() -> Option<Vec<Event>> {
     tags.next().is_none().then_some(events)
 }
 
-/// Repeats the front identifier on the second back and expects the host to end the job immediately.
+/// Repeats the front identifier on the second back and keeps the recorded sense exchange before cleanup.
 #[must_use]
 pub fn repeated_front() -> Option<Vec<Event>> {
     let mut events = marked_stack()?;
@@ -33,7 +33,12 @@ pub fn repeated_front() -> Option<Vec<Event>> {
             && event.direction == Direction::Sent
             && event.bytes.get(48) == Some(&0xd6)
     })?;
-    events.drain(back.checked_add(1)?..end);
+    let (measurement, _) = events.iter().enumerate().skip(back).find(|(_, event)| {
+        event.channel == Channel::Command
+            && event.direction == Direction::Sent
+            && event.bytes.get(48..51) == Some(&[0x28, 0, 0x80])
+    })?;
+    events.drain(measurement..end);
     Some(events)
 }
 

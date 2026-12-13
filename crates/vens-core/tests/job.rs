@@ -337,32 +337,89 @@ fn the_last_image_chunk_counts_even_at_sequence_255() {
     ]));
 }
 
-fn image_response(status: ScsiStatus, data: &[u8]) -> Vec<Seen> {
-    let replies = with(
-        setup(),
-        &[
-            (GOOD, Vec::new()),
-            (status, data.to_vec()),
-            (GOOD, Vec::new()),
-        ],
-    );
-    drive(&replies).into_iter().skip(7).collect()
+fn assert_rejected(status: ScsiStatus, data: &[u8], error: ChunkError) {
+    let mut replies = with(setup(), &[(GOOD, Vec::new()), (status, data.to_vec())]);
+    let mut expected = Vec::new();
+    if status == CHECK {
+        replies.push((GOOD, sense(END_OF_SIDE)));
+        expected.push(Seen::Op(0x03));
+    }
+    replies.push((GOOD, Vec::new()));
+    expected.extend([Seen::Op(0xD6), Seen::Failed(JobError::Chunk(error))]);
+    assert_eq!(drive(&replies).get(7..), Some(expected.as_slice()));
+}
+
+#[test]
+fn an_invalid_checked_image_requires_diagnosis_but_cannot_be_recovered() {
+    // Sections 8.1 and 8.3 require sense after `CHECK CONDITION` even on the last image.
+    for diagnosis in [
+        (GOOD, sense(END_OF_SIDE)),
+        (GOOD, sense(NO_DATA_YET)),
+        (GOOD, sense(NO_PAPER)),
+        (GOOD, sense(JAM)),
+        (GOOD, Vec::new()),
+        (CHECK, Vec::new()),
+        (ScsiStatus::Unrecognized(42), Vec::new()),
+    ] {
+        let replies = with(
+            setup(),
+            &[
+                (GOOD, Vec::new()),
+                (CHECK, [1, 0, 0xff].to_vec()),
+                (ScsiStatus::Busy, Vec::new()),
+                diagnosis,
+                (GOOD, Vec::new()),
+            ],
+        );
+        assert_eq!(
+            drive(&replies).get(7..),
+            Some(
+                [
+                    Seen::Op(0x03),
+                    Seen::Pause(Pause::Busy),
+                    Seen::Op(0x03),
+                    Seen::Op(0xD6),
+                    Seen::Failed(JobError::Chunk(ChunkError::PageMismatch {
+                        expected: 0,
+                        actual: 1,
+                    })),
+                ]
+                .as_slice()
+            )
+        );
+    }
+}
+
+#[test]
+fn a_rejected_image_can_use_all_three_busy_budgets_without_losing_the_first_error() {
+    let mut replies = with(setup(), &[(GOOD, Vec::new()), (CHECK, [0].to_vec())]);
+    let mut expected = Vec::new();
+    for (opcode, last) in [(0x03, ScsiStatus::Busy), (0xD6, CHECK), (0x03, CHECK)] {
+        for _ in 0..100 {
+            replies.push((ScsiStatus::Busy, Vec::new()));
+            expected.extend([Seen::Op(opcode), Seen::Pause(Pause::Busy)]);
+        }
+        replies.push((last, Vec::new()));
+        expected.push(Seen::Op(opcode));
+    }
+    expected.push(Seen::Failed(JobError::Chunk(ChunkError::Truncated {
+        expected: 2,
+        actual: 1,
+    })));
+    assert_eq!(drive(&replies).get(7..), Some(expected.as_slice()));
 }
 
 #[test]
 fn a_reply_for_the_other_side_ends_the_job_before_storage() {
     for status in [GOOD, CHECK] {
         for data in [&[1, 0, 0xFF][..], &[1, 0]] {
-            let seen = image_response(status, data);
-            assert_eq!(
-                seen,
-                [
-                    Seen::Op(0xD6),
-                    Seen::Failed(JobError::Chunk(ChunkError::PageMismatch {
-                        expected: 0,
-                        actual: 1
-                    }))
-                ]
+            assert_rejected(
+                status,
+                data,
+                ChunkError::PageMismatch {
+                    expected: 0,
+                    actual: 1,
+                },
             );
         }
     }
@@ -372,16 +429,13 @@ fn a_reply_for_the_other_side_ends_the_job_before_storage() {
 fn an_out_of_order_chunk_ends_the_job_before_storage() {
     for status in [GOOD, CHECK] {
         for data in [&[0, 7, 0xFF][..], &[0, 7]] {
-            let seen = image_response(status, data);
-            assert_eq!(
-                seen,
-                [
-                    Seen::Op(0xD6),
-                    Seen::Failed(JobError::Chunk(ChunkError::SequenceMismatch {
-                        expected: 0,
-                        actual: 7
-                    }))
-                ]
+            assert_rejected(
+                status,
+                data,
+                ChunkError::SequenceMismatch {
+                    expected: 0,
+                    actual: 7,
+                },
             );
         }
     }
@@ -390,15 +444,13 @@ fn an_out_of_order_chunk_ends_the_job_before_storage() {
 #[test]
 fn a_partial_prefix_cannot_stand_for_an_empty_check_condition() {
     for (status, data) in [(CHECK, &[0][..]), (GOOD, &[0]), (GOOD, &[])] {
-        assert_eq!(
-            image_response(status, data),
-            [
-                Seen::Op(0xD6),
-                Seen::Failed(JobError::Chunk(ChunkError::Truncated {
-                    expected: 2,
-                    actual: data.len()
-                })),
-            ]
+        assert_rejected(
+            status,
+            data,
+            ChunkError::Truncated {
+                expected: 2,
+                actual: data.len(),
+            },
         );
     }
 }

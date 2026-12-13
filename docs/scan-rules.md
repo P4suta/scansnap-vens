@@ -66,6 +66,9 @@ Those bytes don't represent a page or a measurement.
 
 A `CHECK CONDITION` reply can carry the last image bytes or no image data.
 The host requests sense data before deciding whether to measure the side, retry, or stop.
+The [diagnosis rule in section 8.1](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L605-L607) also applies when the prefix is incomplete or identifies a different fragment.
+The host discards the rejected fragment, requests sense data, and ends the job with the original prefix error.
+Even an end-of-side diagnosis can't make the rejected bytes usable.
 Sections 4.3.4.6 and 4.5.3 of the [`SPC-3` draft](https://www.13thmonkey.org/documentation/SCSI/spc3r23.pdf) define the fixed format and its length field.
 The bridge requires a current response, both diagnostic code bytes within the declared data, and the expected byte count up to the 18-byte allocation.
 Only a zero sense key with the end-of-medium bit set can finish a side.
@@ -114,6 +117,7 @@ The end command can itself report `CHECK CONDITION`.
 [Section 8.1](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L583-L607) then calls for a sense request.
 The host preserves the first failure even if the connection drops during cleanup.
 It never issues a second end command in response to the diagnosis.
+If a sense request itself returns `CHECK CONDITION`, the host stops asking for diagnostics on that command.
 
 [Section 8.6](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L720-L741) describes how stopping a job can leave sheets in the path or eject unscanned sheets.
 Use the saved images and the original stack to decide which sheets to reload.

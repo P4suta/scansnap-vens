@@ -61,6 +61,7 @@ enum Phase {
     NextSheet,
     Read { side: Side, sequence: Sequence },
     SenseAfterRead { side: Side, read: ImageRead },
+    SenseAfterRejectedRead { error: ChunkError },
     SenseAfterNextSheet,
     SenseAfterRefusal,
     PixelSize { side: Side },
@@ -157,19 +158,32 @@ impl Job {
         }
     }
 
+    const fn prior_failure(self) -> Option<JobError> {
+        if let Phase::SenseAfterRejectedRead { error } = self.phase {
+            return Some(JobError::Chunk(error));
+        }
+        if let Phase::EndJob {
+            outcome: Err(first),
+        }
+        | Phase::SenseAfterEnd {
+            outcome: Err(first),
+        } = self.phase
+        {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
     const fn fail(self, error: JobError) -> Step<'static> {
+        let error = match self.prior_failure() {
+            Some(first) => first,
+            None => error,
+        };
         match (self.phase, self.stage) {
-            (
-                Phase::EndJob {
-                    outcome: Err(first),
-                }
-                | Phase::SenseAfterEnd {
-                    outcome: Err(first),
-                },
-                _,
-            ) => Step::Failed(first),
-            (Phase::EndJob { outcome: Ok(()) } | Phase::SenseAfterEnd { outcome: Ok(()) }, _)
-            | (_, Stage::Setup) => Step::Failed(error),
+            (Phase::EndJob { .. } | Phase::SenseAfterEnd { .. }, _) | (_, Stage::Setup) => {
+                Step::Failed(error)
+            }
             (_, Stage::Running) => Self { busy: 0, ..self }.execute(Phase::EndJob {
                 outcome: Err(error),
             }),
@@ -246,6 +260,9 @@ impl Job {
         let bytes = match self.image_chunk(data, side, sequence) {
             Ok(chunk) => chunk.data,
             Err(_) if data.is_empty() && then == AfterStore::Sense => &[],
+            Err(error) if then == AfterStore::Sense => {
+                return self.execute(Phase::SenseAfterRejectedRead { error });
+            }
             Err(error) => return self.fail(JobError::Chunk(error)),
         };
         if bytes.is_empty() {
@@ -331,9 +348,9 @@ impl Job {
             }
             Phase::SenseAfterRead { side, read } => self.after_read_sense(data, side, read),
             Phase::SenseAfterNextSheet => self.after_sheet_sense(data),
-            Phase::SenseAfterRefusal | Phase::SenseAfterEnd { .. } => {
-                self.after_refusal_sense(data)
-            }
+            Phase::SenseAfterRejectedRead { .. }
+            | Phase::SenseAfterRefusal
+            | Phase::SenseAfterEnd { .. } => self.after_refusal_sense(data),
             Phase::PixelSize { side } => self.after_pixel_size(data, side),
             Phase::EndJob { outcome } => self.conclude(outcome),
         }
@@ -346,6 +363,7 @@ impl Job {
                 self.after_read(data, side, sequence, AfterStore::Sense)
             }
             Phase::SenseAfterRead { .. }
+            | Phase::SenseAfterRejectedRead { .. }
             | Phase::SenseAfterNextSheet
             | Phase::SenseAfterRefusal
             | Phase::SenseAfterEnd { .. } => self.fail(JobError::SenseUnavailable),
@@ -364,17 +382,7 @@ impl Awaiting {
     /// Preserves the first failure if the channel closes during cleanup.
     #[must_use]
     pub const fn prior_failure(&self) -> Option<JobError> {
-        if let Phase::EndJob {
-            outcome: Err(first),
-        }
-        | Phase::SenseAfterEnd {
-            outcome: Err(first),
-        } = self.job.phase
-        {
-            Some(first)
-        } else {
-            None
-        }
+        self.job.prior_failure()
     }
 
     #[must_use]
@@ -389,6 +397,7 @@ impl Awaiting {
             Phase::NextSheet => Command::next_sheet(),
             Phase::Read { side, sequence } => Command::read_image(side, sheet, sequence),
             Phase::SenseAfterRead { .. }
+            | Phase::SenseAfterRejectedRead { .. }
             | Phase::SenseAfterNextSheet
             | Phase::SenseAfterRefusal
             | Phase::SenseAfterEnd { .. } => Command::request_sense(),

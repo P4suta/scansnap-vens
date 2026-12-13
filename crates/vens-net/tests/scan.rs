@@ -376,6 +376,29 @@ fn a_job_failure_is_reported_after_the_job_ends() {
 }
 
 #[test]
+fn a_disconnect_during_a_rejected_read_preserves_the_prefix_error() {
+    use vens_core::image::ChunkError;
+
+    let mut replies = setup();
+    replies.extend([frame(GOOD, &[]), frame(CHECK, &[0, 1, 0xff])]);
+    for _ in 0..=1 {
+        assert_eq!(
+            scan(&replies, None).map(|(outcome, _, pages)| (outcome, pages)),
+            Some((
+                Err(ScanError::Job(JobError::Chunk(
+                    ChunkError::SequenceMismatch {
+                        expected: 0,
+                        actual: 1,
+                    }
+                ))),
+                Vec::new(),
+            ))
+        );
+        replies.push(frame(GOOD, &sense(END_OF_SIDE)));
+    }
+}
+
+#[test]
 fn a_disconnect_during_cleanup_preserves_the_scanner_diagnosis() {
     for (code, condition) in [
         (JAM, Condition::PaperJam),

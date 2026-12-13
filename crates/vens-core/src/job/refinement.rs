@@ -1,6 +1,7 @@
 use super::{
     Awaiting, Job, JobError, Phase, ScsiStatus, Side, Stage, Step,
     proofs::{failed, read},
+    specification::{Action, Cleanup},
 };
 
 // Every edge within an image transfer decreases a natural number.
@@ -38,7 +39,7 @@ fn progress(before: Job, step: Step<'_>) {
     );
     match job.phase {
         Phase::Read { .. } | Phase::SenseAfterRead { .. } => assert!(rank(job) < rank(before)),
-        Phase::PixelSize { .. } | Phase::EndJob { .. } => {}
+        Phase::PixelSize { .. } | Phase::SenseAfterRejectedRead { .. } | Phase::EndJob { .. } => {}
         _ => panic!("unexpected exit from a side"),
     }
 }
@@ -59,11 +60,12 @@ pub(super) fn wire_status(status: u32, length: usize) -> ScsiStatus {
 }
 
 #[kani::proof]
+#[kani::solver(minisat)]
 #[kani::unwind(13)]
 fn image_identifiers() {
     use super::{
         ChunkError, ImageRead, Pause,
-        specification::{self, Position, Read, Reply, unique},
+        specification::{self, Position, PrefixFault, Read, Reply, unique},
     };
     extern crate alloc;
 
@@ -139,27 +141,39 @@ fn image_identifiers() {
                 status: wire.status,
             },
         ),
-        Read::Short => rejected(
-            next,
-            ChunkError::Truncated {
-                expected: 2,
-                actual: length,
-            },
-        ),
-        Read::WrongPage => rejected(
-            next,
-            ChunkError::PageMismatch {
-                expected: page,
-                actual: wire.page,
-            },
-        ),
-        Read::WrongSequence => rejected(
-            next,
-            ChunkError::SequenceMismatch {
-                expected: sequence,
-                actual: wire.sequence,
-            },
-        ),
+        Read::Reject { fault, diagnose } => {
+            let error = match fault {
+                PrefixFault::Short => ChunkError::Truncated {
+                    expected: 2,
+                    actual: length,
+                },
+                PrefixFault::WrongPage => ChunkError::PageMismatch {
+                    expected: page,
+                    actual: wire.page,
+                },
+                PrefixFault::WrongSequence => ChunkError::SequenceMismatch {
+                    expected: sequence,
+                    actual: wire.sequence,
+                },
+            };
+            if diagnose {
+                let Step::Execute(sense) = next else {
+                    panic!("missing sense after a rejected image");
+                };
+                assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
+                assert_eq!(sense.prior_failure(), Some(JobError::Chunk(error)));
+                assert_eq!(
+                    sense.job,
+                    Job {
+                        busy: 0,
+                        phase: Phase::SenseAfterRejectedRead { error },
+                        ..request.job
+                    }
+                );
+            } else {
+                failed(next, JobError::Chunk(error));
+            }
+        }
         Read::SequenceLimit => failed(next, JobError::SequenceExhausted),
         Read::Advance | Read::Ask => {
             let Step::Execute(awaiting) = next else {
@@ -202,7 +216,16 @@ fn image_identifiers() {
     );
     kani::cover!(check && length == 0, "empty check condition");
     kani::cover!(check && length == 3 && reply[0] != page, "wrong final page");
-    kani::cover!(rule == Read::WrongSequence && length == 2, "wrong sequence");
+    kani::cover!(
+        matches!(
+            rule,
+            Read::Reject {
+                fault: PrefixFault::WrongSequence,
+                ..
+            }
+        ) && length == 2,
+        "wrong sequence"
+    );
     kani::cover!(
         check && sequence == 255 && matches!(step, Step::Store(_)),
         "final chunk"
@@ -218,8 +241,147 @@ fn image_identifiers() {
     );
 }
 
-fn rejected(step: Step<'_>, expected: super::ChunkError) {
-    failed(step, JobError::Chunk(expected));
+// Fix one command at a time so Kani can remove unrelated phases before checking the buffer.
+fn check_cleanup(pending: Cleanup) -> (u32, u8, Action) {
+    use super::{
+        ChunkError, Pause,
+        specification::{cleanup, unique},
+    };
+    extern crate alloc;
+
+    let expected = kani::any();
+    let actual = kani::any();
+    let fault = match kani::any::<u8>() {
+        0 => ChunkError::Truncated {
+            expected: 2,
+            actual: 1,
+        },
+        1 => ChunkError::PageMismatch { expected, actual },
+        _ => ChunkError::SequenceMismatch { expected, actual },
+    };
+    let prior = JobError::Chunk(fault);
+    let outcome = Err(prior);
+    let phase = match pending {
+        Cleanup::ReadSense => Phase::SenseAfterRejectedRead { error: fault },
+        Cleanup::End => Phase::EndJob { outcome },
+        Cleanup::EndSense => Phase::SenseAfterEnd { outcome },
+    };
+    let busy: u8 = kani::any();
+    let job = Job {
+        phase,
+        busy,
+        no_data: kani::any(),
+        ..read().job
+    };
+    let request = Awaiting { job };
+    assert_eq!(request.prior_failure(), Some(prior));
+    let opcode = if pending == Cleanup::End {
+        [0xd6, 0, 0, 0, 0, 0]
+    } else {
+        [3, 0, 0, 0, 18, 0]
+    };
+    assert_eq!(request.command().cdb().bytes(), opcode);
+
+    let status: u32 = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= 0x0030_0040);
+    let mut bytes = alloc::vec![0u8; len.max(18)];
+    bytes[..18].copy_from_slice(&kani::any::<[u8; 18]>());
+    let step = request.replied(wire_status(status, len), &bytes[..len]);
+    let Ok(action) = unique(cleanup(pending, status, busy)) else {
+        panic!("invalid cleanup specification");
+    };
+    match action {
+        Action::Wait => {
+            let Step::Pause(retry) = step else {
+                panic!("cleanup must wait before retrying");
+            };
+            assert_eq!(retry.pause(), Pause::Busy);
+            let Step::Execute(resumed) = retry.resumed() else {
+                panic!("cleanup retry must resume");
+            };
+            assert_eq!(
+                resumed.job,
+                Job {
+                    busy: busy + 1,
+                    ..job
+                }
+            );
+        }
+        Action::SendEnd | Action::DiagnoseEnd => {
+            let phase = if action == Action::SendEnd {
+                Phase::EndJob { outcome }
+            } else {
+                Phase::SenseAfterEnd { outcome }
+            };
+            let Step::Execute(next) = step else {
+                panic!("cleanup must proceed to the next command");
+            };
+            assert_eq!(
+                next.job,
+                Job {
+                    phase,
+                    busy: 0,
+                    ..job
+                }
+            );
+        }
+        Action::Report => {
+            assert!(matches!(step, Step::Failed(error) if error == prior));
+        }
+    }
+    (status, busy, action)
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn rejected_read_cleanup() {
+    let (status, busy, action) = check_cleanup(Cleanup::ReadSense);
+    kani::cover!(
+        action == Action::Wait && busy == 99,
+        "last rejected read diagnosis retry"
+    );
+    kani::cover!(
+        status == 2 && action == Action::SendEnd,
+        "diagnosis refused after invalid prefix"
+    );
+    kani::cover!(
+        status == 8 && busy == 100 && action == Action::SendEnd,
+        "new end budget after failed diagnosis"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn end_rejected_read() {
+    let (status, busy, action) = check_cleanup(Cleanup::End);
+    kani::cover!(
+        action == Action::DiagnoseEnd,
+        "rejected end keeps prefix error"
+    );
+    kani::cover!(
+        status == 0 && action == Action::Report,
+        "successful end keeps prefix error"
+    );
+    kani::cover!(
+        busy == 99 && action == Action::Wait,
+        "last end retry after invalid prefix"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn diagnose_rejected_end() {
+    let (status, busy, action) = check_cleanup(Cleanup::EndSense);
+    kani::cover!(
+        status == 2 && action == Action::Report,
+        "prefix error after two refused diagnoses"
+    );
+    kani::cover!(
+        status == 8 && busy == 100 && action == Action::Report,
+        "last diagnosis exhausted"
+    );
+    kani::cover!(action == Action::Wait, "diagnosis retry after rejected end");
 }
 
 pub(super) fn finding(
@@ -341,7 +503,7 @@ fn read_sense() {
     let Phase::Read { side, sequence } = request.job.phase else {
         panic!("missing read");
     };
-    // The identifier proof establishes the two possible inputs to the sense command.
+    // The identifier proof separates accepted reads from rejected reads before diagnosis.
     let stored: bool = kani::any();
     let read = if stored {
         super::ImageRead::Stored

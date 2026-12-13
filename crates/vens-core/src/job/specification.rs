@@ -73,13 +73,18 @@ pub(super) struct Reply {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PrefixFault {
+    Short,
+    WrongPage,
+    WrongSequence,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Read {
     Wait,
     BusyLimit,
     Refused,
-    Short,
-    WrongPage,
-    WrongSequence,
+    Reject { fault: PrefixFault, diagnose: bool },
     Advance,
     SequenceLimit,
     Ask,
@@ -87,6 +92,7 @@ pub(super) enum Read {
 
 // Sections 7.2, 8.1, and 8.3.
 // A busy reply can carry bytes that don't belong to the image.
+// A rejected prefix doesn't cancel the sense request required by section 8.1.
 // The retry limit, the empty check response, and refusal to reuse a sequence are host policy.
 pub(super) fn read(at: Position, reply: Reply, busy: u8) -> [(bool, Read); 9] {
     let image = matches!(reply.status, 0 | 2);
@@ -96,13 +102,23 @@ pub(super) fn read(at: Position, reply: Reply, busy: u8) -> [(bool, Read); 9] {
     let page = reply.page == at.page();
     let sequence = reply.sequence == at.sequence;
     let matches = prefix && page && sequence;
+    let reject = |fault| Read::Reject {
+        fault,
+        diagnose: check,
+    };
     [
         (reply.status == 8 && busy < 100, Read::Wait),
         (reply.status == 8 && busy >= 100, Read::BusyLimit),
         (!image && reply.status != 8, Read::Refused),
-        (image && reply.length < 2 && !bare_check, Read::Short),
-        (prefix && !page, Read::WrongPage),
-        (prefix && page && !sequence, Read::WrongSequence),
+        (
+            image && reply.length < 2 && !bare_check,
+            reject(PrefixFault::Short),
+        ),
+        (prefix && !page, reject(PrefixFault::WrongPage)),
+        (
+            prefix && page && !sequence,
+            reject(PrefixFault::WrongSequence),
+        ),
         (matches && !check && at.sequence < 255, Read::Advance),
         (matches && !check && at.sequence == 255, Read::SequenceLimit),
         (bare_check || (matches && check), Read::Ask),
@@ -244,5 +260,34 @@ pub(super) fn end(status: u32, busy: u8, failed: bool) -> [(bool, End); 5] {
         (status == 0 && !failed, End::Complete),
         (terminal && failed, End::Preserve),
         (terminal && status != 0 && !failed, End::Fail),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub(super) enum Cleanup {
+    ReadSense,
+    End,
+    EndSense,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Wait,
+    SendEnd,
+    DiagnoseEnd,
+    Report,
+}
+
+// Section 8.1 requires sense on a checked command.
+// The host never requests sense recursively or resumes a rejected side.
+pub(super) fn cleanup(pending: Cleanup, status: u32, busy: u8) -> [(bool, Action); 4] {
+    let retry = status == 8 && busy < 100;
+    let final_reply = pending == Cleanup::EndSense || (pending == Cleanup::End && status != 2);
+    [
+        (retry, Action::Wait),
+        (pending == Cleanup::ReadSense && !retry, Action::SendEnd),
+        (pending == Cleanup::End && status == 2, Action::DiagnoseEnd),
+        (final_reply && !retry, Action::Report),
     ]
 }

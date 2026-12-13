@@ -1,4 +1,4 @@
-//! The fixture holds one real duplex scan of a stack of three different sheets, recorded on the scanner and redacted.
+//! The fixture holds a redacted recording of a duplex scan of three different sheets.
 //! The session must replay it in feed order and write each side at the height that the scanner reported for it.
 
 use vens_core::{
@@ -56,6 +56,31 @@ fn the_session_replays_three_sheets_in_feed_order_at_their_recorded_heights() {
             .to_vec(),
             (true, true),
         ))
+    );
+}
+
+#[test]
+fn a_repeated_front_requires_sense_before_ending_and_releasing() {
+    let replayed = vens_emulator::repeated_front()
+        .and_then(|recording| replay_session(&recording, HOST_ADDRESS));
+    assert_eq!(
+        replayed.map(|run| {
+            let commands = run
+                .order
+                .iter()
+                .filter(|event| {
+                    event.channel == Channel::Command && event.direction == Direction::Sent
+                })
+                .filter_map(|event| event.bytes.get(48).copied())
+                .collect::<Vec<_>>();
+            (
+                run.outcome.is_err(),
+                run.images.len(),
+                commands.ends_with(&[0x28, 0x03, 0xD6]),
+                run.finished,
+            )
+        }),
+        Some((true, 3, true, (true, true)))
     );
 }
 

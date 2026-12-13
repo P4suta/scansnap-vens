@@ -178,6 +178,7 @@ const PROOFS: &[Proof] = &[
             "one byte on check",
             "repeated front on fourth side",
             "out of order fragment",
+            "diagnosis after rejected sequence",
             "last fragment with final sequence",
             "page zero after wrap",
             "refuse sequence reuse",
@@ -210,6 +211,16 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::proofs::cleanup_partition",
+        &[
+            "longest cleanup after first busy",
+            "end after busy diagnosis",
+            "last end attempt needs sense",
+            "no recursive diagnosis",
+            "cleanup budget exhausted",
+        ],
+    ),
+    Proof::specification(
         "rules::proofs::end_partition",
         &[
             "refused end after exhaustion",
@@ -231,6 +242,30 @@ const PROOFS: &[Proof] = &[
     Proof::core(
         "job::proofs::sequence_exhaustion",
         &["first chunk", "last increment", "sequence exhausted"],
+    ),
+    Proof::core(
+        "job::refinement::rejected_read_cleanup",
+        &[
+            "last rejected read diagnosis retry",
+            "diagnosis refused after invalid prefix",
+            "new end budget after failed diagnosis",
+        ],
+    ),
+    Proof::core(
+        "job::refinement::end_rejected_read",
+        &[
+            "rejected end keeps prefix error",
+            "successful end keeps prefix error",
+            "last end retry after invalid prefix",
+        ],
+    ),
+    Proof::core(
+        "job::refinement::diagnose_rejected_end",
+        &[
+            "prefix error after two refused diagnoses",
+            "last diagnosis exhausted",
+            "diagnosis retry after rejected end",
+        ],
     ),
     Proof::core(
         "job::refinement::image_identifiers",

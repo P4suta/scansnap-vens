@@ -100,7 +100,10 @@ fn the_fourth_side_cannot_be_identified_by_the_sheet_number_or_by_the_front() {
         let expected = if page == 3 {
             Read::Ask
         } else {
-            Read::WrongPage
+            Read::Reject {
+                fault: super::PrefixFault::WrongPage,
+                diagnose: true,
+            }
         };
         assert_eq!(unique(read(back, Reply { page, ..LAST }, 0)), Ok(expected));
     }
@@ -132,10 +135,44 @@ fn all_status_classes_have_one_rule_including_both_retry_limits() {
                             };
                             let result = unique(read(at, reply, attempts));
                             assert!(result.is_ok());
+                            assert_eq!(
+                                matches!(
+                                    result,
+                                    Ok(Read::Ask | Read::Reject { diagnose: true, .. })
+                                ),
+                                status == 2,
+                            );
                             assert_eq!(result == Ok(Read::Wait), status == 8 && attempts < 100);
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_checked_sense_request_never_requests_another_diagnosis() {
+    use super::{Action, Cleanup, cleanup};
+
+    for busy in 0..=u8::MAX {
+        assert_eq!(
+            unique(cleanup(Cleanup::ReadSense, 2, busy)),
+            Ok(Action::SendEnd)
+        );
+        assert_eq!(
+            unique(cleanup(Cleanup::End, 2, busy)),
+            Ok(Action::DiagnoseEnd)
+        );
+        assert_eq!(
+            unique(cleanup(Cleanup::EndSense, 2, busy)),
+            Ok(Action::Report)
+        );
+        for status in [0, 2, 8, 9, u32::MAX] {
+            for stage in [Cleanup::ReadSense, Cleanup::End, Cleanup::EndSense] {
+                let action = unique(cleanup(stage, status, busy));
+                assert!(action.is_ok());
+                assert_eq!(action == Ok(Action::Wait), status == 8 && busy < 100);
             }
         }
     }

@@ -137,6 +137,8 @@ fn unique_top_chute_settings() {
 #[kani::proof]
 #[kani::unwind(11)]
 fn read_partition() {
+    use super::specification::PrefixFault;
+
     let at: Position = kani::any();
     let reply: Reply = kani::any();
     let busy: u8 = kani::any();
@@ -149,6 +151,10 @@ fn read_partition() {
     let valid_data = matches!(reply.status, 0 | 2) && identified;
     let accepted = matches!(choice, Read::Advance | Read::SequenceLimit | Read::Ask);
     assert_eq!(accepted && reply.length > 2, valid_data && reply.length > 2);
+    assert_eq!(
+        matches!(choice, Read::Ask | Read::Reject { diagnose: true, .. }),
+        reply.status == 2
+    );
     assert_eq!(
         choice == Read::Ask,
         reply.status == 2 && (identified || reply.length == 0)
@@ -164,28 +170,40 @@ fn read_partition() {
     assert_eq!(choice == Read::Wait, reply.status == 8 && busy < 100);
     assert_eq!(choice == Read::BusyLimit, reply.status == 8 && busy >= 100);
     assert_eq!(choice == Read::Refused, !matches!(reply.status, 0 | 2 | 8));
+    let rejected = |expected| matches!(choice, Read::Reject { fault, .. } if fault == expected);
     assert_eq!(
-        choice == Read::Short,
+        rejected(PrefixFault::Short),
         matches!((reply.status, reply.length), (0, 0 | 1) | (2, 1))
     );
     if matches!(reply.status, 0 | 2) && reply.length >= 2 && !identified {
-        assert_eq!(choice == Read::WrongPage, u64::from(reply.page) != number);
         assert_eq!(
-            choice == Read::WrongSequence,
+            rejected(PrefixFault::WrongPage),
+            u64::from(reply.page) != number
+        );
+        assert_eq!(
+            rejected(PrefixFault::WrongSequence),
             u64::from(reply.page) == number
         );
     }
     kani::cover!(
-        choice == Read::Short && reply.status == 2,
+        rejected(PrefixFault::Short) && reply.status == 2,
         "one byte on check"
     );
     kani::cover!(
-        choice == Read::WrongPage && at.ordinal == 1 && at.back && reply.page == 2,
+        rejected(PrefixFault::WrongPage)
+            && at.ordinal == 1
+            && at.back
+            && reply.page == 2
+            && reply.status == 2,
         "repeated front on fourth side"
     );
     kani::cover!(
-        choice == Read::WrongSequence && reply.status == 0,
+        rejected(PrefixFault::WrongSequence) && reply.status == 0,
         "out of order fragment"
+    );
+    kani::cover!(
+        rejected(PrefixFault::WrongSequence) && reply.status == 2,
+        "diagnosis after rejected sequence"
     );
     kani::cover!(
         choice == Read::Ask && at.sequence == 255 && reply.length > 2,
@@ -344,4 +362,65 @@ fn end_partition() {
         "end retry limit"
     );
     kani::cover!(choice == End::Complete, "successful end");
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn cleanup_partition() {
+    use super::specification::{Action, Cleanup, cleanup};
+
+    // Each remaining command can have an initial attempt and up to 100 retries.
+    let budget = |pending, busy: u8| {
+        let commands: u16 = match pending {
+            Cleanup::ReadSense => 3,
+            Cleanup::End => 2,
+            Cleanup::EndSense => 1,
+        };
+        101 * commands - u16::from(busy.min(100))
+    };
+    let pending: Cleanup = kani::any();
+    let status: u32 = kani::any();
+    let busy: u8 = kani::any();
+    let Ok(action) = unique(cleanup(pending, status, busy)) else {
+        panic!("cleanup rules must be exhaustive and disjoint");
+    };
+    assert_eq!(action == Action::Wait, status == 8 && busy < 100);
+    match pending {
+        Cleanup::ReadSense => assert!(matches!(action, Action::Wait | Action::SendEnd)),
+        Cleanup::End => {
+            let expected = match unique(end(status, busy, true)) {
+                Ok(End::Wait) => Action::Wait,
+                Ok(End::Ask) => Action::DiagnoseEnd,
+                Ok(End::Preserve) => Action::Report,
+                _ => panic!("end command lost the initial error"),
+            };
+            assert_eq!(action, expected);
+        }
+        Cleanup::EndSense => assert!(matches!(action, Action::Wait | Action::Report)),
+    }
+    let remaining = match action {
+        Action::Wait => budget(pending, busy + 1),
+        Action::SendEnd => budget(Cleanup::End, 0),
+        Action::DiagnoseEnd => budget(Cleanup::EndSense, 0),
+        Action::Report => 0,
+    };
+    assert!(remaining < budget(pending, busy));
+    assert!(budget(pending, busy) <= 303);
+    kani::cover!(remaining == 302, "longest cleanup after first busy");
+    kani::cover!(
+        action == Action::SendEnd && busy == 100 && status == 8,
+        "end after busy diagnosis"
+    );
+    kani::cover!(
+        action == Action::DiagnoseEnd && busy == 100,
+        "last end attempt needs sense"
+    );
+    kani::cover!(
+        action == Action::Report && status == 2,
+        "no recursive diagnosis"
+    );
+    kani::cover!(
+        remaining == 0 && busy == 100 && status == 8,
+        "cleanup budget exhausted"
+    );
 }

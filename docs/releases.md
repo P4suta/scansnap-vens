@@ -62,6 +62,10 @@ The command tests compare the proof inputs with two full cycles of the index for
 The job proofs check the feed sensors, registered host, final chunk, sense data, and page height before the next side or sheet.
 If a request for error details fails, the job sends an end command only after the scanner has accepted the start command.
 The end command starts with a fresh retry budget and retains any previous job error.
+After a rejected image with `CHECK CONDITION`, the host can request sense data, end the job, and request sense data about the end command.
+The independent cleanup proof bounds the sequence at 303 command attempts, including up to 100 retries per command.
+The driver proof checks the commands, the retry counters, and the original error at each transition.
+The bound assumes that each operation returns.
 The identifier proof varies the reply length from zero to 3,145,792 bytes, the two prefix bytes, and the first payload byte.
 It checks the start address and length of the data that the job passes to storage.
 The dimension check covers the same range of reply lengths and varies the first 34 bytes.
