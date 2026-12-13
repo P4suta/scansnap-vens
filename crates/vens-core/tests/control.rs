@@ -205,6 +205,23 @@ fn a_greeting_is_accepted_only_in_its_documented_form() {
 }
 
 #[test]
+fn a_zero_status_does_not_make_an_unknown_greeting_valid() {
+    let mut greeting = reply::<16>(0);
+    for value in [1_u32, 0x0100_0000, u32::MAX] {
+        put(&mut greeting, 12, &value.to_be_bytes());
+        assert_eq!(
+            Greeting::decode(&greeting),
+            Err(GreetingError::UnexpectedTrailer)
+        );
+    }
+    put(&mut greeting, 8, &5_u32.to_be_bytes());
+    assert_eq!(
+        Greeting::decode(&greeting),
+        Err(GreetingError::Refused { status: 5 })
+    );
+}
+
+#[test]
 fn a_reservation_reply_cannot_double_as_a_release_or_a_greeting() {
     // Sections 4 and 5 and the three-sheet trace distinguish the control replies by length.
     let mut reservation = reply::<20>(0);

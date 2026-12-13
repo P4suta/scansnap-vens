@@ -197,6 +197,7 @@ pub const fn no_sheet() -> &'static str {
 fn greeting(error: &GreetingError) -> String {
     match error {
         GreetingError::Frame(_) => "the greeting is malformed".to_owned(),
+        GreetingError::UnexpectedTrailer => "the scanner sent an unsupported greeting".to_owned(),
         GreetingError::Refused { status } => {
             format!("the scanner refused the connection with status {status}")
         }

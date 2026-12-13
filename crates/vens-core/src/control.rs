@@ -36,6 +36,7 @@ const RELEASE_COMMAND: u32 = 0x12;
 const RELEASE_REPLY_LENGTH: usize = 16;
 
 const GREETING_LENGTH: usize = 16;
+const GREETING_TRAILER: usize = 12;
 const GREETING_ACCEPTED: u32 = 0;
 
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -366,20 +367,23 @@ pub struct Greeting;
 pub enum GreetingError {
     Frame(FrameError),
     Refused { status: u32 },
+    UnexpectedTrailer,
 }
 
 impl Greeting {
     /// # Errors
     ///
-    /// Refuses a greeting with an invalid length, a foreign key, or a nonzero status.
+    /// Requires the 16-byte greeting in section 4, including the final four zero bytes.
     pub fn decode(frame: &[u8]) -> Result<Self, GreetingError> {
         let status = reply_status(frame, GREETING_LENGTH)
             .map(u32::from_be_bytes)
             .map_err(GreetingError::Frame)?;
-        if status == GREETING_ACCEPTED {
-            Ok(Self)
-        } else {
-            Err(GreetingError::Refused { status })
+        if status != GREETING_ACCEPTED {
+            return Err(GreetingError::Refused { status });
         }
+        if field(frame, GREETING_TRAILER) != Some([0; 4]) {
+            return Err(GreetingError::UnexpectedTrailer);
+        }
+        Ok(Self)
     }
 }

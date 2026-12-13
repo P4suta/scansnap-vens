@@ -15,6 +15,10 @@ use vens_net::{
 fn a_command_failure_identifies_the_failing_exchange() {
     for (error, cause) in [
         (
+            ChannelError::Greeting(GreetingError::UnexpectedTrailer),
+            "the scanner sent an unsupported greeting",
+        ),
+        (
             ChannelError::Greeting(GreetingError::Refused { status: 17 }),
             "the scanner refused the connection with status 17",
         ),

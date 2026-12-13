@@ -1,4 +1,4 @@
-use super::{FrameError, Greeting, ReleaseReply, ReserveRefusal, ReserveReply};
+use super::{FrameError, Greeting, GreetingError, ReleaseReply, ReserveRefusal, ReserveReply};
 
 #[kani::proof]
 #[kani::unwind(5)]
@@ -11,7 +11,26 @@ fn control_replies() {
     let declared = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     let short_frame = size == 16 && declared == 16 && key;
     let status = i32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
-    assert_eq!(Greeting::decode(data).is_ok(), short_frame && status == 0);
+    let greeting = Greeting::decode(data);
+    let zero = bytes[12..16] == [0; 4];
+    assert_eq!(greeting.is_ok(), short_frame && status == 0 && zero);
+    if short_frame && status != 0 {
+        assert_eq!(
+            greeting,
+            Err(GreetingError::Refused {
+                status: u32::from_be_bytes(status.to_be_bytes()),
+            })
+        );
+    }
+    assert_eq!(
+        greeting == Err(GreetingError::UnexpectedTrailer),
+        short_frame && status == 0 && !zero
+    );
+    kani::cover!(greeting.is_ok(), "complete greeting");
+    kani::cover!(
+        short_frame && status == 0 && !zero,
+        "nonzero greeting trailer"
+    );
     let release = ReleaseReply::decode(data);
     assert_eq!(release.is_ok(), short_frame);
     if let Ok(reply) = release {
