@@ -24,6 +24,24 @@ const END_OF_SIDE: Sense = Sense {
 };
 
 #[test]
+fn the_exit_sensor_never_decides_where_a_sheet_is() {
+    use super::{Feed, preflight};
+
+    for feed in 0..=255 {
+        for chute in 0..=255 {
+            let expected = match (feed >> 7, chute >> 7) {
+                (_, 0) => Feed::Chute,
+                (1, _) => Feed::Slot,
+                _ => Feed::Empty,
+            };
+            assert_eq!(unique(preflight(48, feed, chute)), Ok(expected));
+        }
+    }
+    assert_eq!(unique(preflight(47, 0, 0)), Ok(Feed::Short));
+    assert_eq!(unique(preflight(49, 0, 0)), Ok(Feed::Chute));
+}
+
+#[test]
 fn missing_and_conflicting_rules_fail_even_when_the_first_match_is_correct() {
     let mut rules = read(FRONT, LAST, 0);
     assert_eq!(unique(rules), Ok(Read::Ask));

@@ -4,6 +4,44 @@ use super::{
 };
 
 #[kani::proof]
+#[kani::unwind(7)]
+fn preflight_partition() {
+    use super::{Feed, preflight};
+
+    let length: usize = kani::any();
+    let feed: u8 = kani::any();
+    let chute: u8 = kani::any();
+    let Ok(choice) = unique(preflight(length, feed, chute)) else {
+        panic!("preflight rules must be exhaustive and disjoint");
+    };
+    assert_eq!(choice == Feed::Short, length < 48);
+    assert_eq!(choice == Feed::Chute, length >= 48 && chute < 128);
+    assert_eq!(
+        choice == Feed::Slot,
+        length >= 48 && chute >= 128 && feed >= 128
+    );
+    assert_eq!(
+        choice == Feed::Empty,
+        length >= 48 && chute >= 128 && feed < 128
+    );
+    assert_eq!(unique(preflight(length, feed, chute ^ 1)), Ok(choice));
+    kani::cover!(
+        choice == Feed::Short && chute == 0,
+        "short status with apparent paper"
+    );
+    kani::cover!(choice == Feed::Chute && length == 49, "extra status byte");
+    kani::cover!(
+        choice == Feed::Chute && feed >= 128,
+        "top chute before feed sensor"
+    );
+    kani::cover!(choice == Feed::Slot && chute == 0x81, "front slot and exit");
+    kani::cover!(
+        choice == Feed::Empty && chute == 0x81,
+        "exit alone is empty"
+    );
+}
+
+#[kani::proof]
 #[kani::unwind(11)]
 fn read_partition() {
     let at: Position = kani::any();

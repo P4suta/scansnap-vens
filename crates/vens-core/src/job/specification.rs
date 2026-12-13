@@ -22,6 +22,28 @@ pub(super) fn unique<T, const N: usize>(rules: [(bool, T); N]) -> Result<T, Viol
     selected.ok_or(Violation::Missing)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Feed {
+    Short,
+    Chute,
+    Slot,
+    Empty,
+}
+
+// Section 2.1 places registration in the 48-byte C2 body before D5.
+// Section 7.2 permits extra reply bytes.
+pub(super) fn preflight(length: usize, feed: u8, chute: u8) -> [(bool, Feed); 4] {
+    let valid = length >= 48;
+    let top = chute & 0x80 == 0;
+    let front = feed & 0x80 != 0;
+    [
+        (length < 48, Feed::Short),
+        (valid && top, Feed::Chute),
+        (valid && !top && front, Feed::Slot),
+        (valid && !top && !front, Feed::Empty),
+    ]
+}
+
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub(super) struct Position {

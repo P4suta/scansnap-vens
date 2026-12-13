@@ -10,6 +10,16 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "job::specification::proofs::preflight_partition",
+        &[
+            "short status with apparent paper",
+            "extra status byte",
+            "top chute before feed sensor",
+            "front slot and exit",
+            "exit alone is empty",
+        ],
+    ),
+    Proof::core(
         "job::specification::proofs::read_partition",
         &[
             "one byte on check",
@@ -223,6 +233,7 @@ const PROOFS: &[Proof] = &[
         "job::proofs::feed_and_registration",
         &[
             "short hardware status",
+            "extended hardware status",
             "chute takes precedence",
             "front slot refused",
             "empty feeder",

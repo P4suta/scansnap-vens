@@ -361,6 +361,7 @@ fn job_cleanup() {
 #[kani::proof]
 #[kani::unwind(9)]
 fn feed_and_registration() {
+    use super::specification::{Feed, preflight, unique};
     use super::{HardwareStatus, PaperPath, StatusError};
 
     let mut setup = super::start();
@@ -374,12 +375,18 @@ fn feed_and_registration() {
         panic!("missing hardware status");
     };
     assert_eq!(request.job.phase, Phase::Status);
-    let bytes: [u8; 49] = kani::any();
+    extern crate alloc;
+    let bytes: [u8; 64] = kani::any();
     let length: usize = kani::any();
-    kani::assume(length <= bytes.len());
-    let reply = &bytes[..length];
+    kani::assume(length <= 0x0030_0040);
+    let mut payload = alloc::vec![0; length.max(bytes.len())];
+    payload[..bytes.len()].copy_from_slice(&bytes);
+    let reply = &payload[..length];
     let next = request.replied(ScsiStatus::Good, reply);
-    if length < 48 {
+    let Ok(path) = unique(preflight(length, bytes[2], bytes[3])) else {
+        panic!("ambiguous preflight decision");
+    };
+    if path == Feed::Short {
         assert_eq!(
             next,
             Step::Failed(JobError::Status(StatusError::Truncated {
@@ -390,6 +397,11 @@ fn feed_and_registration() {
         kani::cover!(length == 47, "short hardware status");
         return;
     }
+    assert_eq!(
+        HardwareStatus::decode(reply),
+        HardwareStatus::decode(&bytes[..48])
+    );
+    kani::cover!(length == 64 && bytes[63] == 255, "extended hardware status");
     let Ok(status) = HardwareStatus::decode(reply) else {
         panic!("missing hardware status fields");
     };
@@ -401,18 +413,18 @@ fn feed_and_registration() {
         (host != [255; 8]).then_some(host)
     );
     assert_eq!(status.exit_sensor(), bytes[3] & 1 != 0);
-    if bytes[3] < 128 {
+    if path == Feed::Chute {
         assert_eq!(status.paper(), PaperPath::TopChute);
         assert!(matches!(next, Step::Execute(start) if start.job.phase == Phase::Start));
         kani::cover!(bytes[2] >= 128, "chute takes precedence");
-    } else if bytes[2] >= 128 {
+    } else if path == Feed::Slot {
         assert_eq!(status.paper(), PaperPath::FrontSlot);
         assert_eq!(next, Step::Failed(JobError::UnsupportedPaperPath));
         kani::cover!(length == 48, "front slot refused");
     } else {
         assert_eq!(status.paper(), PaperPath::Absent);
         assert_eq!(next, Step::Failed(JobError::NoPaper));
-        kani::cover!(length > 48, "empty feeder");
+        kani::cover!(bytes[3] == 0x81, "empty feeder");
     }
     kani::cover!(host == [255; 8], "no registered host");
     kani::cover!(host[7] == 0 && host[0] == 255, "registered host");
