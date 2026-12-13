@@ -10,6 +10,7 @@ use vens_escl::bridge::Refusal;
 use vens_net::{
     control::ControlError,
     host::SystemNetwork,
+    network::Network,
     operation::{self, ReservedScanner, Trigger},
     session::{JobFailure, PrepareError},
 };
@@ -113,7 +114,11 @@ fn release(scanner: Scanner, log: &impl Fn(&str)) {
     }
 }
 
-fn save(scanner: Scanner, folder: &Path, log: &impl Fn(&str)) {
+/// Scans a reserved stack after a button press and logs the result of saving it.
+pub fn save<N: Network>(scanner: ReservedScanner<N>, folder: &Path, log: &impl Fn(&str))
+where
+    N::Error: std::fmt::Debug + std::fmt::Display,
+{
     log("Scan button pressed");
     let mut pdf = Pdf::default();
     let run = scanner.scan(&mut pdf);
