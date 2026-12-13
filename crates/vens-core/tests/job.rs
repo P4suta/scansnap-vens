@@ -2,6 +2,7 @@
 
 use vens_core::{
     command::ScsiStatus,
+    image::ChunkError,
     job::{JobError, Pause, Step, Summary, start},
     scan::Side,
     sense::Condition,
@@ -267,6 +268,37 @@ fn the_last_image_chunk_counts_even_at_sequence_255() {
         },
         Seen::ScriptEnded,
     ]));
+}
+
+fn image_response(status: ScsiStatus, data: &[u8]) -> Vec<Seen> {
+    let replies = with(
+        setup(),
+        &[
+            (GOOD, Vec::new()),
+            (status, data.to_vec()),
+            (GOOD, Vec::new()),
+        ],
+    );
+    drive(&replies).into_iter().skip(7).collect()
+}
+
+#[test]
+fn a_reply_for_the_other_side_ends_the_job_before_storage() {
+    for status in [GOOD, CHECK] {
+        for data in [&[1, 0, 0xFF][..], &[1, 0]] {
+            let seen = image_response(status, data);
+            assert_eq!(
+                seen,
+                [
+                    Seen::Op(0xD6),
+                    Seen::Failed(JobError::Chunk(ChunkError::PageMismatch {
+                        expected: 0,
+                        actual: 1
+                    }))
+                ]
+            );
+        }
+    }
 }
 
 #[test]

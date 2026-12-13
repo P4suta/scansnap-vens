@@ -198,8 +198,20 @@ impl Job {
         }
     }
 
+    fn image_chunk(self, data: &[u8], side: Side) -> Result<Chunk<'_>, ChunkError> {
+        let chunk = Chunk::split(data)?;
+        let expected = self.sheet.page(side);
+        if chunk.page != expected {
+            return Err(ChunkError::PageMismatch {
+                expected,
+                actual: chunk.page,
+            });
+        }
+        Ok(chunk)
+    }
+
     fn after_read(self, data: &[u8], side: Side, sequence: Sequence) -> Step<'_> {
-        match Chunk::split(data) {
+        match self.image_chunk(data, side) {
             Ok(chunk) if chunk.data.is_empty() => self.next_read(side, sequence),
             Ok(chunk) => Step::Store(Storing {
                 job: Self { no_data: 0, ..self },
@@ -282,14 +294,17 @@ impl Job {
     fn check(self, data: &[u8]) -> Step<'_> {
         match self.phase {
             Phase::NextSheet => self.execute(Phase::SenseAfterNextSheet),
-            Phase::Read { side, sequence } => match Chunk::split(data) {
+            Phase::Read { side, sequence } => match self.image_chunk(data, side) {
                 Ok(chunk) if !chunk.data.is_empty() => Step::Store(Storing {
                     job: Self { no_data: 0, ..self },
                     side,
                     data: chunk.data,
                     then: AfterStore::Sense { sequence },
                 }),
-                Ok(_) | Err(_) => self.execute(Phase::SenseAfterRead { side, sequence }),
+                Ok(_) | Err(ChunkError::Truncated { .. }) => {
+                    self.execute(Phase::SenseAfterRead { side, sequence })
+                }
+                Err(error) => self.fail(JobError::Chunk(error)),
             },
             Phase::SenseAfterRead { .. }
             | Phase::SenseAfterNextSheet

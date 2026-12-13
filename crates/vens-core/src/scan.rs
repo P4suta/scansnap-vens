@@ -97,7 +97,7 @@ impl SheetIndex {
         Self(self.0.wrapping_add(1))
     }
 
-    const fn page(self, side: Side) -> u8 {
+    pub(crate) const fn page(self, side: Side) -> u8 {
         self.0
             .wrapping_mul(SIDES_PER_SHEET)
             .wrapping_add(side.page_offset())
