@@ -179,6 +179,27 @@ fn a_diagnosis_cannot_skip_cleanup_or_start_another_diagnosis() {
 }
 
 #[test]
+fn only_complete_fixed_sense_data_can_confirm_the_end_of_a_side() {
+    // `SPC-3` sections 4.3.4.6 and 4.5.3 bound the declared length and the transfer.
+    for additional in 0..=u8::MAX {
+        let declared = usize::from(additional).saturating_add(8);
+        for length in 0..=19 {
+            let reply = Sense {
+                length,
+                additional,
+                ..END_OF_SIDE
+            };
+            let expected = if (14..=252).contains(&declared) && length == declared.min(18) {
+                Finding::Boundary
+            } else {
+                Finding::Invalid
+            };
+            assert_eq!(unique(diagnose(reply)), Ok(expected));
+        }
+    }
+}
+
+#[test]
 fn the_three_recorded_diagnoses_have_different_consequences() {
     // The three-sheet trace has a temporary response at line 78, an end at 84, and an empty feeder at 159.
     let waiting = Sense {
