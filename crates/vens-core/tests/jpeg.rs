@@ -498,6 +498,31 @@ fn only_tables_and_metadata_can_precede_a_scan() {
 }
 
 #[test]
+fn tables_and_comments_need_a_following_scan() {
+    // Figure B.2 ends a nonempty frame after the last scan.
+    for marker in [0xc4, 0xcc, 0xdb, 0xdd, 0xe0, 0xef, 0xfe] {
+        let segment = [0xff, marker, 0, 4, 0, 1];
+        let mut page = image(0xc0).to_vec();
+        page.splice(38..38, segment);
+        let before = page.clone();
+        assert!(
+            vens_core::jpeg::finish_page(&mut page, 9856).is_err(),
+            "{marker:#x}"
+        );
+        assert_eq!(page, before);
+
+        let mut split = three_components();
+        split.truncate(32);
+        for id in 1..=3 {
+            split.extend_from_slice(&segment);
+            split.extend_from_slice(&[0xff, 0xda, 0, 8, 1, id, 0, 0, 63, 0, 1]);
+        }
+        split.extend_from_slice(&[0xff, 0xd9]);
+        assert_eq!(vens_core::jpeg::finish_page(&mut split, 9856), Ok(()));
+    }
+}
+
+#[test]
 fn a_scan_can_follow_metadata_and_contain_escaped_marker_bytes() {
     let mut page = image(0xc0).to_vec();
     page.splice(36..38, [0xff, 0, 0xd9, 0xff, 0xd0, 0x12]);

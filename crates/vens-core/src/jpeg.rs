@@ -280,14 +280,11 @@ fn scans(
     pending: &mut Components,
     mut restart: bool,
 ) -> Option<()> {
-    loop {
+    while remaining != 0 {
         let [MARKER_PREFIX, marker, rest @ ..] = input else {
             return None;
         };
         match *marker {
-            END_OF_IMAGE => {
-                return (remaining == 0 && rest.iter().all(|&byte| byte == 0)).then_some(());
-            }
             MARKER_PREFIX => {
                 input = input.get(1..)?;
                 continue;
@@ -306,6 +303,11 @@ fn scans(
             input = after_scan(input, restart)?;
         }
     }
+    // Figure B.2 permits tables and metadata before a scan, so only the end marker can follow the last scan.
+    let [MARKER_PREFIX, END_OF_IMAGE, padding @ ..] = input else {
+        return None;
+    };
+    padding.iter().all(|&byte| byte == 0).then_some(())
 }
 
 // FF 00 represents a data byte, and restart markers separate nonempty coded segments.
