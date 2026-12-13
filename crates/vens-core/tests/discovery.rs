@@ -1,4 +1,4 @@
-//! Layouts follow sections 5.1 and 5.2 of the ix1300-wifi protocol document, both marked as verified on hardware.
+//! Layouts follow sections 5.1 and 5.2 of the `ix1300-wifi` protocol document.
 
 use vens_core::{
     FrameError, HostId, Ipv4Address, MacAddress, Port,
@@ -60,6 +60,21 @@ fn a_search_reply_is_not_a_keepalive_reply() {
         KeepaliveReply::decode(&reply()),
         Err(KeepaliveReplyError::NotAKeepaliveReply)
     );
+}
+
+#[test]
+fn one_datagram_cannot_answer_both_discovery_and_keepalive() {
+    // Sections 5.1 and 5.2 give different datagram lengths for the two exchanges.
+    let mut search = reply();
+    put(&mut search, 4, &[0x80, 1]);
+    assert!(SearchReply::decode(&search).is_ok());
+    assert!(KeepaliveReply::decode(&search).is_err());
+    let mut extra = keepalive_reply().to_vec();
+    extra.push(0);
+    assert!(KeepaliveReply::decode(&extra).is_err());
+    let mut extra = search.to_vec();
+    extra.push(0);
+    assert!(SearchReply::decode(&extra).is_err());
 }
 
 #[test]

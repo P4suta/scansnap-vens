@@ -3,21 +3,26 @@ use super::{Availability, FrameError, KeepaliveReply, Password, SearchReply, Sea
 #[kani::proof]
 #[kani::unwind(7)]
 fn discovery_replies() {
-    let bytes: [u8; 145] = kani::any();
+    let bytes: [u8; 512] = kani::any();
     let size: usize = kani::any();
     kani::assume(size <= bytes.len());
     let data = &bytes[..size];
     let key = &bytes[..4] == b"VENS";
     let marker = bytes[4] == 0x80 && bytes[5] == 1;
-    assert_eq!(
-        KeepaliveReply::decode(data).is_ok(),
-        size >= 12 && key && marker
-    );
+    let alive = KeepaliveReply::decode(data).is_ok();
+    assert_eq!(alive, size == 12 && key && marker);
     kani::cover!(size == 12 && key && marker, "keepalive reply");
 
     let command = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
     let control = u32::from_be_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
     let search = SearchReply::decode(data);
+    assert!(!(alive && search.is_ok()));
+    kani::cover!(size == 13 && key && marker, "extended keepalive");
+    kani::cover!(
+        size == 144 && marker && search.is_ok(),
+        "discovery with keepalive marker"
+    );
+    kani::cover!(size == 512 && key && marker, "full datagram buffer");
     if size < 144 {
         assert_eq!(
             search.err(),
@@ -32,6 +37,8 @@ fn discovery_replies() {
             search.err(),
             Some(SearchReplyError::Frame(FrameError::ForeignKey))
         );
+    } else if size > 144 {
+        assert_eq!(search.err(), Some(SearchReplyError::NotAReply));
     } else if bytes[6] == 0xff && bytes[7] == 0xff {
         assert_eq!(search.err(), Some(SearchReplyError::NotAReply));
         kani::cover!(true, "invalid reply marker");

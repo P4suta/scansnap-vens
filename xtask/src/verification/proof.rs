@@ -408,6 +408,9 @@ const PROOFS: &[Proof] = &[
         "discovery::proofs::discovery_replies",
         &[
             "keepalive reply",
+            "extended keepalive",
+            "discovery with keepalive marker",
+            "full datagram buffer",
             "short discovery reply",
             "invalid reply marker",
             "oversized control port",

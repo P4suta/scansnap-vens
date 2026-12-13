@@ -100,7 +100,7 @@ pub enum KeepaliveReplyError {
 impl KeepaliveReply {
     /// # Errors
     ///
-    /// Refuses a short keepalive reply, a foreign key, or an incorrect keepalive marker.
+    /// Requires a 12-byte reply with the expected key and keepalive marker.
     pub fn decode(frame: &[u8]) -> Result<Self, KeepaliveReplyError> {
         let marker: [u8; 2] = keyed_field(
             frame,
@@ -109,7 +109,7 @@ impl KeepaliveReply {
             KEEPALIVE_REPLY_MARKER_FIELD,
         )
         .map_err(KeepaliveReplyError::Frame)?;
-        if marker == KEEPALIVE_REPLY_MARKER {
+        if frame.len() == KEEPALIVE_REPLY_LENGTH && marker == KEEPALIVE_REPLY_MARKER {
             Ok(Self)
         } else {
             Err(KeepaliveReplyError::NotAKeepaliveReply)
@@ -177,7 +177,7 @@ fn port(value: [u8; 4]) -> Result<Port, SearchReplyError> {
 impl SearchReply {
     /// # Errors
     ///
-    /// Refuses a short reply, a foreign key, an invalid reply marker, or a port beyond sixteen bits.
+    /// Refuses an unexpected length, a foreign key, an invalid reply marker, or a port beyond sixteen bits.
     pub fn decode(frame: &[u8]) -> Result<Self, SearchReplyError> {
         let truncated = SearchReplyError::Frame(FrameError::Truncated {
             expected: REPLY_LENGTH,
@@ -185,7 +185,7 @@ impl SearchReply {
         });
         let validity: [u8; 2] = keyed_field(frame, REPLY_LENGTH, REPLY_KEY, REPLY_VALIDITY)
             .map_err(SearchReplyError::Frame)?;
-        if validity == INVALID_REPLY {
+        if frame.len() != REPLY_LENGTH || validity == INVALID_REPLY {
             return Err(SearchReplyError::NotAReply);
         }
         let password = match field(frame, REPLY_PASSWORD).map(u32::from_be_bytes) {
