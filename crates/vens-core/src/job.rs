@@ -62,7 +62,7 @@ enum Phase {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AfterStore {
-    NextRead { sequence: Sequence },
+    NextRead,
     Sense,
 }
 
@@ -97,6 +97,7 @@ pub struct Paused {
 pub struct Storing<'reply> {
     job: Job,
     side: Side,
+    sequence: Sequence,
     data: &'reply [u8],
     then: AfterStore,
 }
@@ -229,17 +230,28 @@ impl Job {
         Ok(chunk)
     }
 
-    fn after_read(self, data: &[u8], side: Side, sequence: Sequence) -> Step<'_> {
-        match self.image_chunk(data, side, sequence) {
-            Ok(chunk) if chunk.data.is_empty() => self.next_read(side, sequence),
-            Ok(chunk) => Step::Store(Storing {
-                job: Self { no_data: 0, ..self },
-                side,
-                data: chunk.data,
-                then: AfterStore::NextRead { sequence },
-            }),
-            Err(error) => self.fail(JobError::Chunk(error)),
+    fn after_read(self, data: &[u8], side: Side, sequence: Sequence, then: AfterStore) -> Step<'_> {
+        let bytes = match self.image_chunk(data, side, sequence) {
+            Ok(chunk) => chunk.data,
+            Err(_) if data.is_empty() && then == AfterStore::Sense => &[],
+            Err(error) => return self.fail(JobError::Chunk(error)),
+        };
+        if bytes.is_empty() {
+            return match then {
+                AfterStore::NextRead => self.next_read(side, sequence),
+                AfterStore::Sense => self.execute(Phase::SenseAfterRead {
+                    side,
+                    read: ImageRead::Empty(sequence),
+                }),
+            };
         }
+        Step::Store(Storing {
+            job: Self { no_data: 0, ..self },
+            side,
+            sequence,
+            data: bytes,
+            then,
+        })
     }
 
     fn after_read_sense(self, data: &[u8], side: Side, read: ImageRead) -> Step<'static> {
@@ -302,7 +314,9 @@ impl Job {
                 side: Side::Front,
                 sequence: Sequence::FIRST,
             }),
-            Phase::Read { side, sequence } => self.after_read(data, side, sequence),
+            Phase::Read { side, sequence } => {
+                self.after_read(data, side, sequence, AfterStore::NextRead)
+            }
             Phase::SenseAfterRead { side, read } => self.after_read_sense(data, side, read),
             Phase::SenseAfterNextSheet => self.after_sheet_sense(data),
             Phase::SenseAfterRefusal => self.after_refusal_sense(data),
@@ -314,21 +328,9 @@ impl Job {
     fn check(self, data: &[u8]) -> Step<'_> {
         match self.phase {
             Phase::NextSheet => self.execute(Phase::SenseAfterNextSheet),
-            Phase::Read { side, sequence } => match self.image_chunk(data, side, sequence) {
-                Ok(chunk) if !chunk.data.is_empty() => Step::Store(Storing {
-                    job: Self { no_data: 0, ..self },
-                    side,
-                    data: chunk.data,
-                    then: AfterStore::Sense,
-                }),
-                Ok(_) | Err(ChunkError::Truncated { actual: 0, .. }) => {
-                    self.execute(Phase::SenseAfterRead {
-                        side,
-                        read: ImageRead::Empty(sequence),
-                    })
-                }
-                Err(error) => self.fail(JobError::Chunk(error)),
-            },
+            Phase::Read { side, sequence } => {
+                self.after_read(data, side, sequence, AfterStore::Sense)
+            }
             Phase::SenseAfterRead { .. }
             | Phase::SenseAfterNextSheet
             | Phase::SenseAfterRefusal => self.fail(JobError::SenseUnavailable),
@@ -406,7 +408,7 @@ impl<'reply> Storing<'reply> {
     #[must_use]
     pub fn stored(self) -> Step<'static> {
         match self.then {
-            AfterStore::NextRead { sequence } => self.job.next_read(self.side, sequence),
+            AfterStore::NextRead => self.job.next_read(self.side, self.sequence),
             AfterStore::Sense => self.job.execute(Phase::SenseAfterRead {
                 side: self.side,
                 read: ImageRead::Stored,
