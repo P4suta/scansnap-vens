@@ -884,6 +884,56 @@ fn a_fault_in_flight_can_complete_after_its_read_deadline() {
 }
 
 #[test]
+fn a_failed_job_keeps_the_page_in_flight_beyond_sixty_seconds() {
+    let replies = started::<4>(duplex()).map(|(bridge, id)| {
+        let (bridge, _) = feed(
+            bridge,
+            [
+                (2, page(Side::Front, "front")),
+                (3, Input::Finished(Ending::Failed(Fault::Jam))),
+            ],
+        );
+        let (writing, effects) = bridge.handle(
+            request(Request::NextDocument(id), "first"),
+            Moment::from_millis(4),
+        );
+        assert_eq!(
+            effects.into_iter().next(),
+            Some(Effect::Transfer {
+                responder: "first",
+                id,
+                page: "front",
+            })
+        );
+        let (retry, _) = writing.handle(
+            Input::PageWritten {
+                id,
+                returned: Some("front"),
+            },
+            Moment::from_millis(60_005),
+        );
+        feed(
+            retry,
+            [
+                (60_006, request(Request::NextDocument(id), "retry")),
+                (60_007, request(Request::NextDocument(id), "fault")),
+            ],
+        )
+        .1
+    });
+    assert_eq!(
+        replies.as_deref(),
+        Some(
+            [
+                reply("retry", Response::Page("front")),
+                reply("fault", Response::Conflict(Conflict::Failed(Fault::Jam))),
+            ]
+            .as_slice()
+        )
+    );
+}
+
+#[test]
 fn a_delayed_failed_write_restarts_retention_at_the_retry_page() {
     let result = started::<2>(duplex()).map(|(bridge, id)| {
         let (bridge, _) = feed(
