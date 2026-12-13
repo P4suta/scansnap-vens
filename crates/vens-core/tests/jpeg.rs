@@ -237,6 +237,24 @@ fn published_images_need_nonzero_dimensions() {
 }
 
 #[test]
+fn correcting_the_page_can_remove_filler_but_cannot_add_lines() {
+    let mut page = image(0xC0);
+    assert_eq!(vens_core::jpeg::finish_page(&mut page, 10576), Ok(()));
+    for (padded, reported) in [(0_u16, 1), (10576, 10577), (1, u16::MAX)] {
+        let original = replaced(image(0xC0), HEIGHT_OFFSET, &padded.to_be_bytes());
+        let mut bytes = original;
+        assert_eq!(
+            vens_core::jpeg::finish_page(&mut bytes, reported),
+            Err(JpegError::HeightExceedsFrame {
+                reported,
+                available: padded
+            })
+        );
+        assert_eq!(bytes, original);
+    }
+}
+
+#[test]
 fn both_end_marker_bytes_must_match_before_the_height_changes() {
     for marker in [[0xFF, 0xD8], [0xFE, 0xD9]] {
         let original = replaced(image(0xC0), 32, &marker);

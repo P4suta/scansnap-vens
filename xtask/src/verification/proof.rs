@@ -209,6 +209,8 @@ const PROOFS: &[Proof] = &[
             "short component table",
             "zero width",
             "padding preserved",
+            "no filler lines",
+            "one line beyond the frame",
         ],
     ),
     Proof::core(

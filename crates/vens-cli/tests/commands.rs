@@ -550,6 +550,30 @@ fn a_repeated_front_identifier_preserves_only_the_first_three_sides() {
 }
 
 #[test]
+fn a_height_larger_than_the_received_back_leaves_the_front_intact() {
+    let folder = Folder::new("excess-height");
+    let fourth_size = 127;
+    let events = changed(THREE_SHEETS, fourth_size, 12, &10577_u32.to_be_bytes());
+    let path = folder.subfolder();
+    assert_eq!(
+        invoke(events, folder.scan()),
+        Some(Output {
+            stdout: format!(
+                "{}{}\n",
+                images(&path, 1),
+                path.join("sheet-002-front.jpg").display()
+            ),
+            stderr: format!(
+                "vens: an image couldn't be saved: the scanner reported 10577 lines for a JPEG with 3656 lines.\nvens: saved images are in {}.\nOnly the front of sheet 2 was saved.\nReload sheet 2 and any sheets that follow it.\n",
+                path.display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+    assert_eq!(Folder::names(&path).len(), 3);
+}
+
+#[test]
 fn a_missing_end_marker_names_the_incomplete_image_and_the_sheet_to_reload() {
     let folder = Folder::new("incomplete-back");
     let result = vens_emulator::incomplete_back().and_then(|frames| invoke(frames, folder.scan()));

@@ -84,10 +84,11 @@ fn jpeg_height() {
     let original = page;
     let height: u16 = kani::any();
     let declared = u16::from_be_bytes([page[4], page[5]]);
+    let padded = u16::from_be_bytes([page[7], page[8]]);
     let width = u16::from_be_bytes([page[9], page[10]]);
     let count = u16::from(page[11]);
     let fits = (1..=3).contains(&count) && declared == 8 + 3 * count;
-    let valid = fits && width != 0 && height != 0;
+    let valid = fits && width != 0 && height != 0 && height <= padded;
     let result = finish_page(&mut page, height);
     assert_eq!(result.is_ok(), valid);
     if valid {
@@ -108,6 +109,11 @@ fn jpeg_height() {
     kani::cover!(count == 3 && declared == 11, "short component table");
     kani::cover!(fits && width == 0 && height > 0, "zero width");
     kani::cover!(valid && index == 24, "padding preserved");
+    kani::cover!(valid && height == padded, "no filler lines");
+    kani::cover!(
+        fits && width > 0 && padded == 10576 && height == 10577,
+        "one line beyond the frame"
+    );
 }
 
 #[kani::proof]
@@ -115,7 +121,7 @@ fn jpeg_height() {
 fn jpeg_truncation() {
     // A comment may contain an end marker that doesn't belong to the page.
     let mut page = [
-        0xff, 0xd8, 0xff, 0xfe, 0, 4, 0xff, 0xd9, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0,
+        0xff, 0xd8, 0xff, 0xfe, 0, 4, 0xff, 0xd9, 0xff, 0xc0, 0, 11, 8, 4, 0, 0, 1, 1, 1, 0x11, 0,
         0xff, 0xd9,
     ];
     let size: usize = kani::any();
@@ -180,6 +186,7 @@ fn short_jpeg_inputs() {
     assert_eq!(before[marker], 0xff);
     assert!((0xc0..=0xc2).contains(&before[marker + 1]));
     let position = marker + 5;
+    assert!(height <= u16::from_be_bytes([before[position], before[position + 1]]));
     assert_eq!([bytes[position], bytes[position + 1]], height.to_be_bytes());
     assert_ne!([bytes[position + 2], bytes[position + 3]], [0, 0]);
     if probe != position && probe != position + 1 {

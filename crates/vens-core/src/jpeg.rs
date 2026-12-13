@@ -23,6 +23,7 @@ pub enum JpegError {
     NotJpeg,
     Truncated,
     InvalidSegment { offset: usize },
+    HeightExceedsFrame { reported: u16, available: u16 },
     NoFrameHeader,
 }
 
@@ -135,16 +136,24 @@ pub fn set_height(image: &mut [u8], height: u16) -> Result<(), JpegError> {
 /// # Errors
 ///
 /// Refuses malformed headers, zero dimensions, and missing end markers without changing the page.
+/// The correction in section 8.4 can remove filler lines but can't add lines to the frame.
 pub fn finish_page(image: &mut [u8], height: u16) -> Result<(), JpegError> {
     let header = frame_header(image)?;
     let count = usize::from(header.components(image)?);
-    if header.size(image)?.width == 0
+    let size = header.size(image)?;
+    if size.width == 0
         || height == 0
         || header.length
             != FRAME_FIELDS_LENGTH.saturating_add(count.saturating_mul(COMPONENT_LENGTH))
     {
         return Err(JpegError::InvalidSegment {
             offset: header.marker,
+        });
+    }
+    if height > size.height {
+        return Err(JpegError::HeightExceedsFrame {
+            reported: height,
+            available: size.height,
         });
     }
     let tail = image

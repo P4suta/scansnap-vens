@@ -75,6 +75,13 @@ impl fmt::Display for SinkError {
             Self::Image(JpegError::Truncated) => {
                 formatter.write_str("the scanner sent an incomplete JPEG.")
             }
+            Self::Image(JpegError::HeightExceedsFrame {
+                reported,
+                available,
+            }) => write!(
+                formatter,
+                "the scanner reported {reported} lines for a JPEG with {available} lines."
+            ),
             Self::Image(error) => write!(formatter, "the image header is malformed ({error:?})"),
         }
     }
