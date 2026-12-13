@@ -57,6 +57,7 @@ const PROOFS: &[Proof] = &[
     Proof::network(
         "session::registration::registration_status",
         &[
+            "no sense before reservation",
             "busy status before reserve",
             "truncated status before reserve",
             "extra bytes cannot register a host",

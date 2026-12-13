@@ -263,6 +263,29 @@ fn prepare_reads_the_registered_identifier_and_the_paper_position() {
     );
 }
 
+// Section 7.3 says that a sense request before reservation closes the connection.
+#[test]
+fn a_checked_status_before_reservation_never_requests_sense() {
+    let replies = [greeting(), frame(CHECK, &status(HOST_ID))];
+    let result = CommandChannel::open(Wire::new(&replies), MAC, ADDRESS)
+        .ok()
+        .map(|mut command| {
+            let result = prepare(&mut command);
+            let sent = command.into_stream().outgoing;
+            (result, sent.len(), sent.get(48).copied())
+        });
+    assert_eq!(
+        result,
+        Some((
+            Err(PrepareError::StatusRefused(
+                vens_core::command::ScsiStatus::CheckCondition
+            )),
+            64,
+            Some(0xc2)
+        ))
+    );
+}
+
 #[test]
 fn prepare_reports_an_empty_chute_with_the_identifier() {
     let replies = [greeting(), frame(GOOD, &empty_chute_status())];

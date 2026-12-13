@@ -133,6 +133,15 @@ fn registration_status() {
     registered.copy_from_slice(&bytes[32..40]);
     if status != 0 {
         assert!(matches!(prepared, Err(PrepareError::StatusRefused(_))));
+        if status == 2 {
+            assert_eq!(
+                prepared,
+                Err(PrepareError::StatusRefused(
+                    super::ScsiStatus::CheckCondition
+                ))
+            );
+            kani::cover!(length == 48, "no sense before reservation");
+        }
         kani::cover!(status == 8 && length == 48, "busy status before reserve");
     } else if length < 48 {
         assert!(matches!(prepared, Err(PrepareError::Status(_))));
