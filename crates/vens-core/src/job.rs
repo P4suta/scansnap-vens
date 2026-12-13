@@ -61,6 +61,7 @@ enum Phase {
     SenseAfterRefusal,
     PixelSize { side: Side },
     EndJob { outcome: Result<(), JobError> },
+    SenseAfterEnd { outcome: Result<(), JobError> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,10 +158,14 @@ impl Job {
             (
                 Phase::EndJob {
                     outcome: Err(first),
+                }
+                | Phase::SenseAfterEnd {
+                    outcome: Err(first),
                 },
                 _,
             ) => Step::Failed(first),
-            (Phase::EndJob { outcome: Ok(()) }, _) | (_, Stage::Setup) => Step::Failed(error),
+            (Phase::EndJob { outcome: Ok(()) } | Phase::SenseAfterEnd { outcome: Ok(()) }, _)
+            | (_, Stage::Setup) => Step::Failed(error),
             (_, Stage::Running) => self.execute(Phase::EndJob {
                 outcome: Err(error),
             }),
@@ -322,7 +327,9 @@ impl Job {
             }
             Phase::SenseAfterRead { side, read } => self.after_read_sense(data, side, read),
             Phase::SenseAfterNextSheet => self.after_sheet_sense(data),
-            Phase::SenseAfterRefusal => self.after_refusal_sense(data),
+            Phase::SenseAfterRefusal | Phase::SenseAfterEnd { .. } => {
+                self.after_refusal_sense(data)
+            }
             Phase::PixelSize { side } => self.after_pixel_size(data, side),
             Phase::EndJob { outcome } => self.conclude(outcome),
         }
@@ -336,8 +343,9 @@ impl Job {
             }
             Phase::SenseAfterRead { .. }
             | Phase::SenseAfterNextSheet
-            | Phase::SenseAfterRefusal => self.fail(JobError::SenseUnavailable),
-            Phase::EndJob { outcome } => self.conclude(outcome),
+            | Phase::SenseAfterRefusal
+            | Phase::SenseAfterEnd { .. } => self.fail(JobError::SenseUnavailable),
+            Phase::EndJob { outcome } => self.execute(Phase::SenseAfterEnd { outcome }),
             Phase::CancelRead
             | Phase::PreRead
             | Phase::Parameters
@@ -362,7 +370,8 @@ impl Awaiting {
             Phase::Read { side, sequence } => Command::read_image(side, sheet, sequence),
             Phase::SenseAfterRead { .. }
             | Phase::SenseAfterNextSheet
-            | Phase::SenseAfterRefusal => Command::request_sense(),
+            | Phase::SenseAfterRefusal
+            | Phase::SenseAfterEnd { .. } => Command::request_sense(),
             Phase::PixelSize { side } => Command::read_pixel_size(side, sheet),
             Phase::EndJob { .. } => Command::end_job(),
         }

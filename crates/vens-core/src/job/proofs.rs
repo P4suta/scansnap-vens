@@ -421,7 +421,7 @@ fn read_sense() {
 }
 
 #[kani::proof]
-#[kani::unwind(4)]
+#[kani::unwind(7)]
 fn job_cleanup() {
     let mut request = read();
     request.job.phase = Phase::NextSheet;
@@ -447,7 +447,10 @@ fn job_cleanup() {
     let last: u32 = kani::any();
     let (status, cleanup) = match kani::any::<u8>() {
         0 => (ScsiStatus::Good, None),
-        1 => (ScsiStatus::CheckCondition, None),
+        1 => (
+            ScsiStatus::CheckCondition,
+            Some(JobError::Condition(super::Condition::PaperJam)),
+        ),
         2 => (
             ScsiStatus::Busy,
             Some(JobError::RetriesExhausted(super::Pause::Busy)),
@@ -458,6 +461,19 @@ fn job_cleanup() {
         ),
     };
     let result = end.replied(status, &[]);
+    let result = if status == ScsiStatus::CheckCondition {
+        let Step::Execute(sense) = result else {
+            panic!("missing end command diagnosis");
+        };
+        assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
+        assert_eq!(sense.job.busy, 0);
+        sense.replied(
+            ScsiStatus::Good,
+            &[0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 1],
+        )
+    } else {
+        result
+    };
     if failed_scan {
         assert_eq!(result, Step::Failed(JobError::Refused { status: first }));
     } else if let Some(error) = cleanup {
@@ -470,6 +486,14 @@ fn job_cleanup() {
             })
         );
     }
+    kani::cover!(
+        !failed_scan && status == ScsiStatus::CheckCondition,
+        "end command requires diagnosis"
+    );
+    kani::cover!(
+        failed_scan && status == ScsiStatus::CheckCondition,
+        "first error survives end diagnosis"
+    );
     kani::cover!(
         failed_scan && first != last && matches!(status, ScsiStatus::Unrecognized(_)),
         "first error survives refusal"

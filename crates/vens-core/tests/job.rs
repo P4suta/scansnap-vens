@@ -236,6 +236,46 @@ fn one_duplex_sheet_yields_two_corrected_sides_and_ends_the_job() {
 }
 
 #[test]
+fn a_check_condition_on_the_end_command_requires_sense_and_cannot_complete_the_job() {
+    for (feed, diagnostic, error) in [
+        (
+            NO_PAPER,
+            (GOOD, sense(JAM)),
+            JobError::Condition(Condition::PaperJam),
+        ),
+        (NO_PAPER, (CHECK, Vec::new()), JobError::SenseUnavailable),
+        (
+            JAM,
+            (GOOD, sense(NO_PAPER)),
+            JobError::Condition(Condition::PaperJam),
+        ),
+    ] {
+        let replies = with(
+            setup(),
+            &[
+                (CHECK, Vec::new()),
+                (GOOD, sense(feed)),
+                (CHECK, Vec::new()),
+                (ScsiStatus::Busy, Vec::new()),
+                diagnostic,
+            ],
+        );
+        assert_eq!(
+            drive(&replies),
+            after_setup(&[
+                Seen::Op(0xE0),
+                Seen::Op(0x03),
+                Seen::Op(0xD6),
+                Seen::Op(0x03),
+                Seen::Pause(Pause::Busy),
+                Seen::Op(0x03),
+                Seen::Failed(error),
+            ])
+        );
+    }
+}
+
+#[test]
 fn a_side_cannot_wrap_its_image_sequence() {
     let mut replies = with(setup(), &[(GOOD, Vec::new())]);
     replies.extend((0..=u8::MAX).map(|sequence| (GOOD, [0, sequence, 0xAA].to_vec())));

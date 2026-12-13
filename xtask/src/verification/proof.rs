@@ -87,6 +87,8 @@ const PROOFS: &[Proof] = &[
     Proof::core(
         "job::proofs::job_cleanup",
         &[
+            "end command requires diagnosis",
+            "first error survives end diagnosis",
             "first error survives refusal",
             "first error survives busy limit",
             "cleanup failure",
