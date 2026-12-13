@@ -327,3 +327,39 @@ fn a_live_button_reservation_scans_for_the_waiting_client() {
         "{result:?}"
     );
 }
+
+#[test]
+fn an_expired_button_reservation_releases_the_scanner_and_refuses_the_job() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use vens_core::{job::Pause, keepalive::Elapsed};
+    use vens_net::scan::Clock;
+
+    struct Manual<'a>(&'a AtomicU64);
+
+    impl Clock for Manual<'_> {
+        fn wait(&mut self, _: Pause) {}
+
+        fn now(&mut self) -> Elapsed {
+            Elapsed::from_millis(self.0.load(Ordering::Relaxed))
+        }
+    }
+
+    let result = (|| {
+        let now = AtomicU64::new(0);
+        let mut network = FixtureNetwork::with_clock(events(ONE_SHEET), || Manual(&now))?;
+        let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
+        let prepared = connected.prepare().ok()?;
+        let reserved = connected.reserve(prepared).ok()?;
+        now.store(30_000, Ordering::Relaxed);
+        let mut reports = Reports::default();
+        vens_daemon::job::run_reserved(reserved, &mut reports);
+        Some(reports.0)
+    })();
+    assert!(
+        matches!(result.as_deref(),
+            Some([JobEvent::Refused { refusal: Refusal::Busy, detail }])
+                if detail.contains("reservation expires") && detail.contains("Ok(())")
+        ),
+        "{result:?}"
+    );
+}
