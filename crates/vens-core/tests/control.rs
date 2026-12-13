@@ -1,4 +1,4 @@
-//! Layouts follow sections 4, 5.3, and 5.4 of the ix1300-wifi protocol document, all marked as verified on hardware.
+//! Layouts follow sections 4, 5.3, and 5.4 of the `ix1300-wifi` protocol document, all marked as verified on hardware.
 
 use vens_core::{
     FrameError, HostId, Ipv4Address, MacAddress, Port,
@@ -56,6 +56,11 @@ fn documented_reserve() -> [u8; RESERVE_LENGTH] {
 
 fn reply<const N: usize>(result: i32) -> [u8; N] {
     let mut frame = [0_u8; N];
+    put(
+        &mut frame,
+        0,
+        &u32::try_from(N).unwrap_or_default().to_be_bytes(),
+    );
     put(&mut frame, 4, b"VENS");
     put(&mut frame, 8, &result.to_be_bytes());
     frame
@@ -196,6 +201,35 @@ fn a_greeting_is_accepted_only_in_its_documented_form() {
     assert_eq!(
         Greeting::decode(&greeting),
         Err(GreetingError::Frame(FrameError::ForeignKey))
+    );
+}
+
+#[test]
+fn a_reservation_reply_cannot_double_as_a_release_or_a_greeting() {
+    // Sections 4 and 5 and the three-sheet trace distinguish the control replies by length.
+    let mut reservation = reply::<20>(0);
+    assert!(ReserveReply::decode(&reservation).is_ok());
+    assert!(ReleaseReply::decode(&reservation).is_err());
+    assert!(Greeting::decode(&reservation).is_err());
+    let prefix = reservation.get(..16).unwrap_or_default();
+    assert_eq!(
+        ReleaseReply::decode(prefix),
+        Err(FrameError::InvalidLength {
+            expected: 16,
+            declared: 20,
+            actual: 16
+        })
+    );
+    assert!(Greeting::decode(prefix).is_err());
+    put(&mut reservation, 0, &16_u32.to_be_bytes());
+    assert!(ReserveReply::decode(&reservation).is_err());
+    assert_eq!(
+        ReleaseReply::decode(&reservation),
+        Err(FrameError::InvalidLength {
+            expected: 16,
+            declared: 16,
+            actual: 20,
+        })
     );
 }
 

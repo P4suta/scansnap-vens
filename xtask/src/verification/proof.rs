@@ -365,6 +365,9 @@ const PROOFS: &[Proof] = &[
         &[
             "release refused",
             "short reservation",
+            "reservation prefix cannot release",
+            "short control declaration",
+            "extra reservation byte",
             "foreign acceptance",
             "reservation accepted",
             "reservation occupied",

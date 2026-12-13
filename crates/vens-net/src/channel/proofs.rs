@@ -26,6 +26,7 @@ impl Stream for Response {
         match self.step {
             0 => {
                 assert_eq!(bytes.len(), 16);
+                bytes[..4].copy_from_slice(&16u32.to_be_bytes());
                 bytes[4..8].copy_from_slice(b"VENS");
                 self.step = 1;
             }

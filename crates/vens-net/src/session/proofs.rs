@@ -26,6 +26,7 @@ impl Stream for Release {
     }
 
     fn receive(&mut self, bytes: &mut [u8]) -> Result<(), u8> {
+        bytes[..4].copy_from_slice(&16u32.to_be_bytes());
         if !self.sent || !self.foreign {
             bytes[4..8].copy_from_slice(b"VENS");
         }

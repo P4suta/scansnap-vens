@@ -31,7 +31,7 @@ const TARGETS: &[Target] = &[
     Target::file("crates/vens-core/src/command.rs"),
     Target::within(
         "crates/vens-core/src/control.rs",
-        r"\b(Greeting|Reserve|ReserveReply|Release|ReleaseReply)\b",
+        r"\b(Greeting|Reserve|ReserveReply|Release|ReleaseReply|reply_status)\b",
     ),
     Target::file("crates/vens-core/src/discovery.rs"),
     Target::file("crates/vens-core/src/keepalive.rs"),

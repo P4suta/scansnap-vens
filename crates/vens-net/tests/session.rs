@@ -116,7 +116,8 @@ fn frame(scsi_status: u32, data: &[u8]) -> Vec<u8> {
 }
 
 fn control_reply(length: usize, result: i32) -> Vec<u8> {
-    let mut reply = [[0; 4], *b"VENS", result.to_be_bytes()].concat();
+    let declared = u32::try_from(length).unwrap_or_default().to_be_bytes();
+    let mut reply = [declared, *b"VENS", result.to_be_bytes()].concat();
     reply.resize(length, 0);
     reply
 }

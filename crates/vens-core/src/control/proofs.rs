@@ -8,13 +8,12 @@ fn control_replies() {
     kani::assume(size <= bytes.len());
     let data = &bytes[..size];
     let key = &bytes[4..8] == b"VENS";
+    let declared = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let short_frame = size == 16 && declared == 16 && key;
     let status = i32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
-    assert_eq!(
-        Greeting::decode(data).is_ok(),
-        size >= 16 && key && status == 0
-    );
+    assert_eq!(Greeting::decode(data).is_ok(), short_frame && status == 0);
     let release = ReleaseReply::decode(data);
-    assert_eq!(release.is_ok(), size >= 16 && key);
+    assert_eq!(release.is_ok(), short_frame);
     if let Ok(reply) = release {
         assert_eq!(
             reply.outcome(),
@@ -23,6 +22,12 @@ fn control_replies() {
         kani::cover!(size == 16 && status == -1, "release refused");
     }
     let reserve = ReserveReply::decode(data);
+    assert_eq!(reserve.is_ok(), size == 20 && declared == 20 && key);
+    assert!(!(reserve.is_ok() && release.is_ok()));
+    kani::cover!(
+        key && size == 16 && declared == 20 && status == 0,
+        "reservation prefix cannot release"
+    );
     if size < 20 {
         assert_eq!(
             reserve,
@@ -31,10 +36,21 @@ fn control_replies() {
                 actual: size
             })
         );
-        kani::cover!(size == 19 && release.is_ok(), "short reservation");
+        kani::cover!(size == 19 && declared == 20 && key, "short reservation");
     } else if !key {
         assert_eq!(reserve, Err(FrameError::ForeignKey));
         kani::cover!(status == 0, "foreign acceptance");
+    } else if size != 20 || declared != 20 {
+        assert_eq!(
+            reserve,
+            Err(FrameError::InvalidLength {
+                expected: 20,
+                declared,
+                actual: size
+            })
+        );
+        kani::cover!(size == 20 && declared == 16, "short control declaration");
+        kani::cover!(size == 21 && declared == 20, "extra reservation byte");
     } else {
         let Ok(reply) = reserve else {
             panic!("missing reserve reply")
