@@ -124,6 +124,7 @@ impl Target {
         }
         let shards = mutants.len().div_ceil(SHARD_SIZE);
         let mut caught = 0_usize;
+        let mut failed = false;
         for index in 0..shards {
             let expected: BTreeSet<_> = mutants
                 .iter()
@@ -142,12 +143,25 @@ impl Target {
                 "--shard",
                 &shard,
             ]);
-            let log = image.checked_log(&label, &mut command, |log| complete(log, &expected))?;
-            caught = caught.saturating_add(
-                log.lines()
-                    .filter(|line| line.starts_with("caught "))
-                    .count(),
-            );
+            match image.checked_log(&label, &mut command, |log| complete(log, &expected)) {
+                Ok(log) => {
+                    caught = caught.saturating_add(
+                        log.lines()
+                            .filter(|line| line.starts_with("caught "))
+                            .count(),
+                    );
+                }
+                Err(error) => {
+                    failed = true;
+                    writeln!(io::stderr().lock(), "{label} failed with {error}")?;
+                }
+            }
+        }
+        if failed {
+            return Err(io::Error::other(format!(
+                "incomplete mutation testing for {}",
+                self.file
+            )));
         }
         if caught == 0 {
             return Err(io::Error::other(format!(

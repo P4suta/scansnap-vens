@@ -29,6 +29,7 @@ impl Fixture {
             &docker,
             r#"#!/bin/sh
 set -eu
+printf '%s\n' "$*" >> commands
 case "$1" in
   buildx) printf 'sha256:%064d\n' "$DIGEST" ;;
   run)
@@ -123,4 +124,27 @@ fn an_interrupted_shard_cannot_pass_with_only_the_last_mutant_line() {
     assert_eq!(mutations(MUTANT, &partial), Some(false));
     let finished = format!("{partial}\n1 mutant tested: 1 caught");
     assert_eq!(mutations(MUTANT, &finished), Some(true));
+}
+
+#[test]
+fn a_failed_shard_keeps_the_gate_closed_while_other_shards_finish() {
+    let list = (1..=21)
+        .map(|index| format!("{MUTANT} {index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let result = Fixture::new().and_then(|fixture| {
+        let run = fixture.run(
+            &["mutants", "crates/vens-net/src/scan.rs"],
+            "MISSED",
+            "1",
+            &list,
+        )?;
+        let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+        Ok((
+            run.status.success(),
+            commands.contains("--shard 0/2"),
+            commands.contains("--shard 1/2"),
+        ))
+    });
+    assert_eq!(result.ok(), Some((false, true, true)));
 }
