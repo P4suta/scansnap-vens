@@ -11,6 +11,7 @@ use std::{
 const ROOT: &str = "target/scan-verification";
 const SHA256_HEX_LENGTH: usize = 64;
 const COMMIT_HEX_LENGTH: usize = 40;
+const TRANSFER_TEST: &str = "bridge::transfer::explore_transfers";
 
 struct Image {
     id: String,
@@ -177,10 +178,38 @@ fn successful_tests(line: &str, passed: usize, ignored: usize) -> bool {
         && fraction.bytes().all(|digit| digit.is_ascii_digit())
 }
 
+fn explored_transfers(log: &str) -> bool {
+    let mut lines = log.lines().filter(|line| !line.is_empty());
+    lines.next() == Some("running 1 test")
+        && lines.next() == Some(format!("test {TRANSFER_TEST} ... ok").as_str())
+        && lines
+            .next()
+            .is_some_and(|line| successful_tests(line, 1, 0))
+        && lines.next().is_none()
+}
+
+#[test]
+fn only_one_complete_exploration_can_satisfy_the_transfer_check() {
+    let report = format!(
+        "running 1 test\ntest {TRANSFER_TEST} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s\n"
+    );
+    assert!(explored_transfers(&report));
+    for partial in [
+        format!("{report}test result: FAILED"),
+        format!("{report}{report}"),
+        report.replace("running 1 test", ""),
+        report.replace(TRANSFER_TEST, "another_test"),
+        report.replace("... ok", "... ignored"),
+        report.replace("0 filtered out", "1 filtered out"),
+        report.replace("finished in 0.12s", ""),
+    ] {
+        assert!(!explored_transfers(&partial), "{partial}");
+    }
+}
+
 pub(crate) fn all() -> io::Result<()> {
     let image = Image::build()?;
     proof::verify(&image, proof::PACKAGES)?;
-    let test = "bridge::transfer::explore_transfers";
     let mut command = image.run();
     command.args([
         "cargo",
@@ -192,12 +221,8 @@ pub(crate) fn all() -> io::Result<()> {
         "--",
         "--ignored",
         "--exact",
-        test,
+        TRANSFER_TEST,
     ]);
-    image.checked_log("transfer exploration", &mut command, |log| {
-        log.lines()
-            .any(|line| line == format!("test {test} ... ok"))
-            && log.contains("test result: ok. 1 passed; 0 failed; 0 ignored;")
-    })?;
+    image.checked_log("transfer exploration", &mut command, explored_transfers)?;
     mutations::run(&image, &mutations::select(None)?)
 }
