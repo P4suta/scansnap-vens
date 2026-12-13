@@ -57,7 +57,8 @@ fn sequence_exhaustion() {
 pub(super) fn failed(step: Step<'_>, expected: JobError) {
     assert!(matches!(
         step,
-        Step::Execute(end) if end.job.phase == Phase::EndJob { outcome: Err(expected) }
+        Step::Execute(end) if end.job.busy == 0
+            && end.job.phase == Phase::EndJob { outcome: Err(expected) }
     ));
 }
 
@@ -85,11 +86,7 @@ fn busy_limit() {
             }
         );
     } else {
-        assert!(
-            matches!(step, Step::Execute(next) if matches!(next.job.phase, Phase::EndJob {
-                outcome: Err(JobError::RetriesExhausted(super::Pause::Busy))
-            }))
-        );
+        failed(step, JobError::RetriesExhausted(super::Pause::Busy));
     }
     kani::cover!(count == 0, "first busy retry");
     kani::cover!(count == 99, "last busy retry");
@@ -282,6 +279,7 @@ fn job_cleanup() {
 
     let mut request = read();
     request.job.phase = Phase::NextSheet;
+    request.job.busy = kani::any();
     let first: u32 = kani::any();
     let failed_scan: bool = kani::any();
     let end = if failed_scan {
@@ -299,6 +297,11 @@ fn job_cleanup() {
         panic!("missing job cleanup");
     };
     assert!(matches!(end.job.phase, Phase::EndJob { .. }));
+    assert_eq!(end.job.busy, 0);
+    kani::cover!(
+        failed_scan && request.job.busy == 100,
+        "fresh end retry budget"
+    );
     let busy: u8 = kani::any();
     end.job.busy = busy;
     let last: u32 = kani::any();

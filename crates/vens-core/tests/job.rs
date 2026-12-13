@@ -719,6 +719,22 @@ fn stored_image_bytes_restore_the_data_retry_budget() {
 }
 
 #[test]
+fn the_end_command_has_its_own_busy_budget_after_the_read_gives_up() {
+    let mut replies = with(setup(), &[(GOOD, Vec::new())]);
+    replies.extend(busy_replies(101));
+    replies.extend(busy_replies(100));
+    replies.push((GOOD, Vec::new()));
+    let seen = drive(&replies);
+    let endings = seen.iter().filter(|step| **step == Seen::Op(0xd6)).count();
+    assert_eq!(endings, 101);
+    assert!(seen.ends_with(&[
+        Seen::Pause(Pause::Busy),
+        Seen::Op(0xd6),
+        Seen::Failed(JobError::RetriesExhausted(Pause::Busy)),
+    ]));
+}
+
+#[test]
 fn check_condition_gives_request_sense_its_own_busy_retries() {
     let mut replies = with(setup(), &[(GOOD, Vec::new())]);
     replies.extend(busy_replies(100));

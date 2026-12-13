@@ -182,6 +182,7 @@ const PROOFS: &[Proof] = &[
     Proof::core(
         "job::proofs::job_cleanup",
         &[
+            "fresh end retry budget",
             "retry cleanup without losing failure",
             "end command requires diagnosis",
             "first error survives end diagnosis",

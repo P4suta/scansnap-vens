@@ -170,7 +170,7 @@ impl Job {
             ) => Step::Failed(first),
             (Phase::EndJob { outcome: Ok(()) } | Phase::SenseAfterEnd { outcome: Ok(()) }, _)
             | (_, Stage::Setup) => Step::Failed(error),
-            (_, Stage::Running) => self.execute(Phase::EndJob {
+            (_, Stage::Running) => Self { busy: 0, ..self }.execute(Phase::EndJob {
                 outcome: Err(error),
             }),
         }
