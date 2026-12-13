@@ -143,7 +143,7 @@ fn read_partition() {
     let Ok(choice) = unique(read(at, reply, busy)) else {
         panic!("image rules must be exhaustive and disjoint");
     };
-    let number = (2 * u64::from(at.sheets) + u64::from(at.back)) % 256;
+    let number = (2 * u64::from(at.ordinal) + u64::from(at.back)) % 256;
     let identified =
         reply.length >= 2 && u64::from(reply.page) == number && reply.sequence == at.sequence;
     let valid_data = matches!(reply.status, 0 | 2) && identified;
@@ -180,7 +180,7 @@ fn read_partition() {
         "one byte on check"
     );
     kani::cover!(
-        choice == Read::WrongPage && at.sheets == 1 && at.back && reply.page == 2,
+        choice == Read::WrongPage && at.ordinal == 1 && at.back && reply.page == 2,
         "repeated front on fourth side"
     );
     kani::cover!(
@@ -192,7 +192,7 @@ fn read_partition() {
         "last fragment with final sequence"
     );
     kani::cover!(
-        choice == Read::Advance && at.sheets == 128 && !at.back && reply.page == 0,
+        choice == Read::Advance && at.ordinal == 128 && !at.back && reply.page == 0,
         "page zero after wrap"
     );
     kani::cover!(choice == Read::SequenceLimit, "refuse sequence reuse");

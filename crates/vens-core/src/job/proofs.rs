@@ -139,14 +139,14 @@ fn no_data_limit() {
 fn sheet_order() {
     use super::{Finishing, NonZeroU16, Sequence};
 
-    let completed: u32 = kani::any();
+    let ordinal: u32 = kani::any();
     let job = Job {
         phase: Phase::NextSheet,
-        sheet: crate::scan::counters(completed, 0).0,
-        sheets: completed,
+        sheet: crate::scan::counters(ordinal, 0).0,
+        sheets: kani::any(),
         ..read().job
     };
-    let page = |offset: u64| (2 * u64::from(completed) + offset).to_le_bytes()[0];
+    let page = |offset: u64| (2 * u64::from(ordinal) + offset).to_le_bytes()[0];
     let Step::Execute(front) = (Awaiting { job }).replied(ScsiStatus::Good, &[]) else {
         panic!("missing front command");
     };
@@ -196,7 +196,7 @@ fn sheet_order() {
     assert_eq!(
         next.job,
         Job {
-            sheet: crate::scan::counters(completed.wrapping_add(1), 0).0,
+            sheet: crate::scan::counters(ordinal.wrapping_add(1), 0).0,
             sheets,
             ..job
         }
@@ -207,13 +207,26 @@ fn sheet_order() {
     };
     assert_eq!(&following.command().cdb().bytes()[10..], &[page(2), 0]);
     assert_eq!(following.job.sheets, sheets);
-    if completed != u32::MAX {
-        assert_eq!(following.job.sheet, crate::scan::counters(sheets, 0).0);
+    assert_eq!(following.job.sheet, next.job.sheet);
+    // Before saturation, the low byte of the summary tracks the wire index.
+    // After saturation, every wire index is possible.
+    let aligned = |state: Job| {
+        state.sheets == u32::MAX || state.sheet == crate::scan::counters(state.sheets, 0).0
+    };
+    if aligned(job) {
+        assert!(aligned(following.job));
     }
-    kani::cover!(job.sheets == 0 && sheets == 1, "first sheet");
-    kani::cover!(completed == 127 && page(2) == 0, "front after page 255");
-    kani::cover!(completed == 255 && page(2) == 0, "second page wrap");
+    kani::cover!(
+        ordinal == 0 && job.sheets == 0 && sheets == 1,
+        "first sheet"
+    );
+    kani::cover!(ordinal == 127 && page(2) == 0, "front after page 255");
+    kani::cover!(ordinal == 255 && page(2) == 0, "second page wrap");
     kani::cover!(job.sheets == u32::MAX, "saturated sheet count");
+    kani::cover!(
+        job.sheets == u32::MAX && page(0) == 0 && page(2) == 2,
+        "next front while count stays saturated"
+    );
 }
 
 #[kani::proof]
@@ -653,12 +666,13 @@ fn image_requests() {
     let at: Position = kani::any();
     let page = at.page();
     let side = if at.back { Side::Back } else { Side::Front };
-    let (sheet, sequence) = crate::scan::counters(at.sheets, at.sequence);
+    let (sheet, sequence) = crate::scan::counters(at.ordinal, at.sequence);
+    let reported = kani::any();
     let command = |phase| Awaiting {
         job: Job {
             phase,
             sheet,
-            sheets: at.sheets,
+            sheets: reported,
             ..read().job
         },
     };
@@ -673,7 +687,11 @@ fn image_requests() {
     );
     assert_eq!(size, Operation::Measure { page });
     kani::cover!(page == 255 && at.sequence == 255, "last sequence on back");
-    kani::cover!(at.sheets == 128 && page == 0, "measure after wrap");
+    kani::cover!(at.ordinal == 128 && page == 0, "measure after wrap");
+    kani::cover!(
+        reported == u32::MAX && page == 1,
+        "measure first back after count saturation"
+    );
 }
 
 #[kani::proof]

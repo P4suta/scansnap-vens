@@ -243,6 +243,7 @@ const PROOFS: &[Proof] = &[
             "wrong sequence",
             "final chunk",
             "ordinary chunk",
+            "first front after count saturation",
             "full image buffer",
         ],
     ),
@@ -261,6 +262,7 @@ const PROOFS: &[Proof] = &[
             "front after page 255",
             "second page wrap",
             "saturated sheet count",
+            "next front while count stays saturated",
         ],
     ),
     Proof::core(
@@ -339,7 +341,11 @@ const PROOFS: &[Proof] = &[
     Proof::core("job::proofs::end_requests", &["end without another feed"]),
     Proof::core(
         "job::proofs::image_requests",
-        &["last sequence on back", "measure after wrap"],
+        &[
+            "last sequence on back",
+            "measure after wrap",
+            "measure first back after count saturation",
+        ],
     ),
     Proof::core(
         "job::proofs::setup_boundary",

@@ -1,4 +1,4 @@
-//! The iX1300 rules use wire values and counts of completed sheets.
+//! The iX1300 rules use wire values and the position of each side in the stack.
 //! Keep driver types, constants, and parsing routines out of the specification.
 
 #[cfg(test)]
@@ -49,7 +49,8 @@ pub(super) fn preflight(length: usize, feed: u8, chute: u8) -> [(bool, Feed); 4]
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub(super) struct Position {
-    pub sheets: u32,
+    // The sheet ordinal wraps independently of the count in the job summary.
+    pub ordinal: u32,
     pub back: bool,
     pub sequence: u8,
 }
@@ -57,8 +58,8 @@ pub(super) struct Position {
 impl Position {
     // Section 8.3 numbers sides modulo 256, independently of the host's sheet count.
     pub fn page(self) -> u8 {
-        let ordinal = (u64::from(self.sheets) << 1) | u64::from(self.back);
-        ordinal.to_le_bytes()[0]
+        let side = (u64::from(self.ordinal) << 1) | u64::from(self.back);
+        side.to_le_bytes()[0]
     }
 }
 

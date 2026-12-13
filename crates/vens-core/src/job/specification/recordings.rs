@@ -188,7 +188,7 @@ impl Recording<'_> {
     fn side(&mut self, page: u8, temporary: u8, lines: u32) -> Check<()> {
         let back = page & 1 != 0;
         let position = Position {
-            sheets: u32::from(page / 2),
+            ordinal: u32::from(page / 2),
             back,
             sequence: 0,
         };

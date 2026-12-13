@@ -69,7 +69,7 @@ fn image_identifiers() {
 
     let at: Position = kani::any();
     let side = if at.back { Side::Back } else { Side::Front };
-    let (sheet, serial) = crate::scan::counters(at.sheets, at.sequence);
+    let (sheet, serial) = crate::scan::counters(at.ordinal, at.sequence);
     let request = Awaiting {
         job: Job {
             stage: Stage::Running,
@@ -78,7 +78,7 @@ fn image_identifiers() {
                 sequence: serial,
             },
             sheet,
-            sheets: at.sheets,
+            sheets: kani::any(),
             no_data: kani::any(),
             busy: kani::any(),
         },
@@ -108,7 +108,10 @@ fn image_identifiers() {
         assert_eq!(chunk.data().as_ptr(), reply[2..].as_ptr());
         assert_eq!(chunk.job.no_data, 0);
         assert_eq!(chunk.job.busy, 0);
-        assert_eq!((chunk.sheet_number(), chunk.side()), (at.sheets, side));
+        assert_eq!(
+            (chunk.sheet_number(), chunk.side()),
+            (request.job.sheets, side)
+        );
         chunk.stored()
     } else {
         step
@@ -165,7 +168,7 @@ fn image_identifiers() {
             let phase = if rule == Read::Advance {
                 Phase::Read {
                     side,
-                    sequence: crate::scan::counters(at.sheets, sequence + 1).1,
+                    sequence: crate::scan::counters(at.ordinal, sequence + 1).1,
                 }
             } else {
                 Phase::SenseAfterRead {
@@ -205,6 +208,10 @@ fn image_identifiers() {
         "final chunk"
     );
     kani::cover!(!check && matches!(step, Step::Store(_)), "ordinary chunk");
+    kani::cover!(
+        request.job.sheets == u32::MAX && page == 0 && store,
+        "first front after count saturation"
+    );
     kani::cover!(
         length == 0x0030_0040 && matches!(step, Step::Store(_)),
         "full image buffer"

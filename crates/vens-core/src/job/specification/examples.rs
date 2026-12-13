@@ -4,7 +4,7 @@ use super::{
 };
 
 const FRONT: Position = Position {
-    sheets: 0,
+    ordinal: 0,
     back: false,
     sequence: 0,
 };
@@ -92,7 +92,7 @@ fn missing_and_conflicting_rules_fail_even_when_the_first_match_is_correct() {
 #[test]
 fn the_fourth_side_cannot_be_identified_by_the_sheet_number_or_by_the_front() {
     let back = Position {
-        sheets: 1,
+        ordinal: 1,
         back: true,
         sequence: 0,
     };
