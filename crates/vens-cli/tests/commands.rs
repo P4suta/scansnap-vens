@@ -587,6 +587,23 @@ fn a_jam_after_saved_images_lists_them_and_says_where_they_stay() {
 }
 
 #[test]
+fn a_possible_open_feeder_prompts_a_check_and_preserves_the_reported_code() {
+    let folder = Folder::new("cover");
+    let events = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x02]);
+    assert_eq!(
+        invoke(events, folder.scan()),
+        Some(Output {
+            stdout: images(&folder.subfolder(), 3),
+            stderr: format!(
+                "vens: the scanner reported condition 3/80/02.\nCheck that the top of the document feeder is closed.\nvens: saved images are in {}.\nIf sheets remain, resume with sheet 4.\n",
+                folder.subfolder().display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+}
+
+#[test]
 fn an_uncertain_feed_reports_the_code_instead_of_guessing_a_physical_sheet_number() {
     let folder = Folder::new("overlap");
     let events = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x07]);

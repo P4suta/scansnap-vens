@@ -32,12 +32,18 @@ const NO_QUALIFIER: u8 = 0x00;
 pub enum Condition {
     EndOfSide,
     PaperJam,
+    /// The host treats `3/80/02` as a hint to check the feeder.
     CoverOpen,
     NoPaper,
+    /// The host treats `3/80/07` as a hint to check for overlapping sheets.
     DoubleFeed,
     NoDataYet,
     InvalidField,
-    Unrecognized { key: u8, code: u8, qualifier: u8 },
+    Unrecognized {
+        key: u8,
+        code: u8,
+        qualifier: u8,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

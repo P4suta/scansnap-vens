@@ -294,7 +294,9 @@ fn condition(condition: Condition) -> String {
         Condition::PaperJam => {
             "paper jam.\nOpen the scanner and remove the jammed paper.".to_owned()
         }
-        Condition::CoverOpen => "a scanner cover is open; close it and scan again".to_owned(),
+        Condition::CoverOpen => {
+            "the scanner reported condition 3/80/02.\nCheck that the top of the document feeder is closed.".to_owned()
+        }
         Condition::NoPaper => no_paper(),
         Condition::DoubleFeed => {
             "the scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them."

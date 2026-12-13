@@ -94,6 +94,11 @@ fn a_button_feed_error_explains_how_to_prepare_the_stack_for_a_retry() {
             "Open the top of the feeder and gently remove the jammed paper.",
         ),
         (
+            2,
+            "3/80/02",
+            "Check that the top of the document feeder is closed.",
+        ),
+        (
             7,
             "3/80/07",
             "Check for overlapping sheets.\nFan the sheets before reloading them.",

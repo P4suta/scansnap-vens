@@ -143,6 +143,11 @@ where
                 ScanError::Job(JobError::Condition(Condition::PaperJam)) => {
                     log("Open the top of the feeder and gently remove the jammed paper.");
                 }
+                ScanError::Job(JobError::Condition(Condition::CoverOpen)) => {
+                    log(
+                        "The scanner reported condition 3/80/02.\nCheck that the top of the document feeder is closed.",
+                    );
+                }
                 ScanError::Job(JobError::Condition(Condition::DoubleFeed)) => {
                     log(
                         "The scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them.",
