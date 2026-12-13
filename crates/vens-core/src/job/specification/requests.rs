@@ -2,6 +2,7 @@
 //! The supported profile fixes the unknown settings to the recorded bytes.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub(crate) enum Operation {
     Cancel,
     PreRead,

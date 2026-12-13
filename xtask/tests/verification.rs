@@ -17,8 +17,10 @@ const REPORT: &str = r#"Checking harness scan::proofs::page_cycle...
  - Description: "page wrap"
  - Status: SATISFIED
  - Description: "sheet wrap"
+ - Status: SATISFIED
+ - Description: "saturated count and last sequence"
  ** 0 of 1 failed
- ** 3 of 3 cover properties satisfied
+ ** 4 of 4 cover properties satisfied
 VERIFICATION:- SUCCESSFUL
 Complete - 1 successfully verified harnesses, 0 failures, 1 total."#;
 
@@ -133,6 +135,16 @@ fn the_rules_can_be_proved_without_building_a_driver_harness() {
 fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
     for (selector, package, harness) in [
         (
+            "command_encoding",
+            "scan-specification",
+            "rules::frames::command_encoding",
+        ),
+        (
+            "station_fields",
+            "scan-specification",
+            "rules::frames::station_fields",
+        ),
+        (
             "read_partition",
             "scan-specification",
             "rules::proofs::read_partition",
@@ -166,7 +178,7 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
 #[test]
 fn a_successful_exit_cannot_hide_an_unreachable_cover() {
     let log = REPORT
-        .replace("3 of 3", "2 of 3")
+        .replace("4 of 4", "3 of 4")
         .replacen("SATISFIED", "UNSATISFIABLE", 1);
     let result = Fixture::new().and_then(|fixture| fixture.proof(&log));
     assert_eq!(
@@ -189,6 +201,12 @@ fn a_success_summary_cannot_hide_a_conflicting_or_incomplete_proof() {
         REPORT.replace("- Status: SUCCESS", "- Status: UNREACHABLE"),
         REPORT.replace("- Status: SUCCESS", "- Status: SUCCESS\n- Status:FAILURE"),
         REPORT.replace("last page", "page wrap"),
+        REPORT
+            .replace(
+                " - Status: SATISFIED\n - Description: \"saturated count and last sequence\"\n",
+                "",
+            )
+            .replace("4 of 4", "3 of 3"),
         REPORT.replace("0 of 1 failed", "0 of 2 failed"),
         REPORT.replace(" ** 0 of 1 failed\n", ""),
         REPORT.replace("page identifier", "page identifier\n ** 1 of 1 failed"),

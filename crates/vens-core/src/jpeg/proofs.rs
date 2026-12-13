@@ -1,5 +1,56 @@
 use super::{FrameSize, finish_page, frame_size};
 
+// Figure B.2 ends the frame after its last scan.
+// The scanner profile also permits zero padding after the end marker.
+#[kani::proof]
+#[kani::unwind(11)]
+fn scan_termination() {
+    let tail: [u8; 10] = kani::any();
+    let length: usize = kani::any();
+    kani::assume(length <= tail.len());
+    let mut pending = [super::Component::default(); 256];
+    let result = super::scans(&tail[..length], 0, &mut pending, kani::any());
+    let mut expected = length >= 2;
+    for index in 0..length {
+        expected &= tail[index] == [255, 217, 0, 0, 0, 0, 0, 0, 0, 0][index];
+    }
+    assert_eq!(result.is_some(), expected);
+    kani::cover!(expected && length == 2, "end without padding");
+    kani::cover!(expected && length == 10, "eight padding bytes");
+    kani::cover!(
+        length == 6 && tail[..6] == [255, 254, 0, 2, 255, 217],
+        "comment after final scan"
+    );
+    kani::cover!(
+        length == 10 && tail[..9] == [255, 217, 0, 0, 0, 0, 0, 0, 0] && tail[9] != 0,
+        "nonzero final padding byte"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(22)]
+fn restart_cycle() {
+    let numbers: [u8; 9] = kani::any();
+    let mut coded = [1_u8; 30];
+    for index in 0..9 {
+        kani::assume(numbers[index] < 8);
+        coded[3 * index + 1] = 255;
+        coded[3 * index + 2] = 208 + numbers[index];
+    }
+    coded[28..].copy_from_slice(&[255, 217]);
+    let end = super::after_scan(&coded, true);
+    let valid = numbers == [0, 1, 2, 3, 4, 5, 6, 7, 0];
+    assert_eq!(end.is_some(), valid);
+    if let Some(marker) = end {
+        assert_eq!(marker, &coded[28..]);
+    }
+    kani::cover!(valid, "counter wraps to zero");
+    kani::cover!(
+        numbers == [0, 1, 2, 3, 4, 5, 6, 7, 7],
+        "repeated last number"
+    );
+}
+
 // Sections B.2.1 and B.2.4.4 require a nonzero interval and consecutive marker numbers.
 #[kani::proof]
 #[kani::unwind(9)]
@@ -420,7 +471,12 @@ fn short_jpeg_inputs() {
     kani::assume(size <= bytes.len() && probe < bytes.len());
     let before = bytes;
     let height: u16 = kani::any();
-    assert!(finish_page(&mut bytes[..size], height).is_err());
+    let error = if size >= 2 && before[..2] == [255, 216] {
+        super::JpegError::Truncated
+    } else {
+        super::JpegError::NotJpeg
+    };
+    assert_eq!(finish_page(&mut bytes[..size], height), Err(error));
     assert_eq!(bytes[probe], before[probe]);
     kani::cover!(size == 0, "empty image stays unchanged");
     kani::cover!(

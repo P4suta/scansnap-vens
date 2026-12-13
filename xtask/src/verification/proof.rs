@@ -10,6 +10,19 @@ pub(super) struct Proof {
 
 const PROOFS: &[Proof] = &[
     Proof::core(
+        "jpeg::proofs::scan_termination",
+        &[
+            "end without padding",
+            "eight padding bytes",
+            "comment after final scan",
+            "nonzero final padding byte",
+        ],
+    ),
+    Proof::core(
+        "jpeg::proofs::restart_cycle",
+        &["counter wraps to zero", "repeated last number"],
+    ),
+    Proof::core(
         "jpeg::proofs::restart_order",
         &[
             "largest restart interval",
@@ -90,6 +103,30 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::frames::command_encoding",
+        &[
+            "cancel read",
+            "pre-read",
+            "scan settings",
+            "long status",
+            "start job",
+            "next sheet",
+            "last back and last sequence",
+            "first front measurement",
+            "request sense",
+            "end job",
+        ],
+    ),
+    Proof::specification(
+        "rules::frames::station_fields",
+        &[
+            "full trigger port",
+            "all-zero registration",
+            "truncated sender",
+            "matching sender",
+        ],
+    ),
+    Proof::specification(
         "rules::proofs::unique_top_chute_settings",
         &[
             "one top chute pre-read",
@@ -167,7 +204,12 @@ const PROOFS: &[Proof] = &[
     ),
     Proof::core(
         "scan::proofs::page_cycle",
-        &["last page", "page wrap", "sheet wrap"],
+        &[
+            "last page",
+            "page wrap",
+            "sheet wrap",
+            "saturated count and last sequence",
+        ],
     ),
     Proof::core(
         "job::proofs::sequence_exhaustion",
