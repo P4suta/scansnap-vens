@@ -82,6 +82,20 @@ fn a_zero_height_cannot_create_a_document_page() {
 }
 
 #[test]
+fn a_complete_front_and_an_unfinished_back_cannot_be_published() {
+    let result = (|| {
+        let mut pdf = Pdf::default();
+        pdf.append(0, Side::Front, FRAME).ok()?;
+        pdf.finish(0, Side::Front, 600).ok()?;
+        pdf.append(0, Side::Back, &[0xFF, 0xD8]).ok()?;
+        let folder = tempfile::tempdir().ok()?;
+        let failure = pdf.publish(folder.path()).err()?.kind();
+        Some((failure, std::fs::read_dir(folder.path()).ok()?.count()))
+    })();
+    assert_eq!(result, Some((std::io::ErrorKind::InvalidData, 0)));
+}
+
+#[test]
 fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
     let result = (|| {
         let output = tempfile::tempdir().ok()?;
