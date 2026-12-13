@@ -142,13 +142,18 @@ fn no_data_limit() {
 fn sheet_order() {
     use super::{Finishing, NonZeroU16, Sequence};
 
+    let completed: u32 = kani::any();
     let job = Job {
         phase: Phase::NextSheet,
+        sheet: crate::scan::counters(completed, 0).0,
+        sheets: completed,
         ..read().job
     };
+    let page = |offset: u64| (2 * u64::from(completed) + offset).to_le_bytes()[0];
     let Step::Execute(front) = (Awaiting { job }).replied(ScsiStatus::Good, &[]) else {
         panic!("missing front command");
     };
+    assert_eq!(&front.command().cdb().bytes()[10..], &[page(0), 0]);
     assert_eq!(
         front.job,
         Job {
@@ -171,6 +176,7 @@ fn sheet_order() {
     let Step::Execute(back) = finish(Side::Front).finished() else {
         panic!("missing back command");
     };
+    assert_eq!(&back.command().cdb().bytes()[10..], &[page(1), 0]);
     assert_eq!(
         back.job,
         Job {
@@ -193,36 +199,54 @@ fn sheet_order() {
     assert_eq!(
         next.job,
         Job {
-            sheet: job.sheet.next(),
+            sheet: crate::scan::counters(completed.wrapping_add(1), 0).0,
             sheets,
             ..job
         }
     );
+    assert_eq!(next.command().cdb().bytes()[0], 0xe0);
+    let Step::Execute(following) = next.replied(ScsiStatus::Good, &[]) else {
+        panic!("missing next front after feed");
+    };
+    assert_eq!(&following.command().cdb().bytes()[10..], &[page(2), 0]);
+    assert_eq!(following.job.sheets, sheets);
+    if completed != u32::MAX {
+        assert_eq!(following.job.sheet, crate::scan::counters(sheets, 0).0);
+    }
     kani::cover!(job.sheets == 0 && sheets == 1, "first sheet");
+    kani::cover!(completed == 127 && page(2) == 0, "front after page 255");
+    kani::cover!(completed == 255 && page(2) == 0, "second page wrap");
     kani::cover!(job.sheets == u32::MAX, "saturated sheet count");
 }
 
 #[kani::proof]
-#[kani::unwind(4)]
+#[kani::unwind(6)]
 fn page_dimensions() {
     extern crate alloc;
     use super::PixelSizeError;
+    use super::specification::{Height, dimensions, unique};
 
     let mut request = read();
     let Phase::Read { side, .. } = request.job.phase else {
         panic!("missing side");
     };
     request.job.phase = Phase::PixelSize { side };
+    let command = request.command();
+    let bytes = command.cdb().bytes();
+    assert_eq!(bytes[2], 0x80);
+    assert_eq!(bytes[5], if side == Side::Back { 0x80 } else { 0 });
+    assert_eq!(&bytes[10..], &[request.job.sheet.page(side), 0]);
     let prefix: [u8; 34] = kani::any();
     let length: usize = kani::any();
     kani::assume(length <= 0x0030_0040);
     let mut reply = alloc::vec![0_u8; length.max(prefix.len())];
     reply[..prefix.len()].copy_from_slice(&prefix);
     let step = request.replied(ScsiStatus::Good, &reply[..length]);
-    let lines = match length {
-        32 => u32::from_be_bytes([reply[12], reply[13], reply[14], reply[15]]),
-        34 => u32::from_be_bytes([reply[14], reply[15], reply[16], reply[17]]),
-        _ => {
+    let Ok(choice) = unique(dimensions(length, &prefix)) else {
+        panic!("ambiguous dimensions");
+    };
+    let lines = match choice {
+        Height::BadLength => {
             failed(
                 step,
                 JobError::PixelSize(PixelSizeError::UnexpectedLength { actual: length }),
@@ -231,17 +255,20 @@ fn page_dimensions() {
             kani::cover!(length == 0x0030_0040, "oversized dimension reply");
             return;
         }
+        Height::Lines(lines) => {
+            let Step::Finish(page) = step else {
+                panic!("missing valid page");
+            };
+            assert_eq!(page.side(), side);
+            assert_eq!(page.sheet_number(), request.job.sheets);
+            assert_eq!(u32::from(page.height()), lines);
+            lines
+        }
+        Height::OutOfRange(lines) => {
+            failed(step, JobError::HeightOutOfRange { lines });
+            lines
+        }
     };
-    if (1..=65535).contains(&lines) {
-        let Step::Finish(page) = step else {
-            panic!("missing valid page");
-        };
-        assert_eq!(page.side(), side);
-        assert_eq!(page.sheet_number(), request.job.sheets);
-        assert_eq!(u32::from(page.height()), lines);
-    } else {
-        failed(step, JobError::HeightOutOfRange { lines });
-    }
     kani::cover!(lines == 0, "zero height");
     kani::cover!(length == 32 && lines == 1, "bare minimum height");
     kani::cover!(length == 34 && lines == 65535, "prefixed maximum height");
@@ -603,6 +630,8 @@ fn side_completion() {
     use super::Sequence;
 
     let mut request = read();
+    let index = u32::from(kani::any::<u8>());
+    request.job.sheet = crate::scan::counters(index, 0).0;
     request.job.no_data = kani::any();
     request.job.busy = kani::any();
     let Phase::Read { side, sequence } = request.job.phase else {
@@ -613,22 +642,35 @@ fn side_completion() {
     let height: u16 = kani::any();
     kani::assume(height != 0);
     let payload: u8 = kani::any();
-    let data = [sheet.page(side), sequence.byte(), payload];
+    let number = (2 * index + u32::from(side == Side::Back)).to_le_bytes()[0];
+    let data = [number, sequence.byte(), payload];
     let Step::Store(chunk) = request.replied(ScsiStatus::CheckCondition, &data) else {
         panic!("missing final image chunk");
     };
     assert_eq!((chunk.sheet_number(), chunk.side()), (sheets, side));
     assert_eq!(chunk.data(), [payload]);
-    let Step::Execute(sense) = chunk.stored() else {
-        panic!("missing sense after final chunk");
+    // Check the entire intermediate state before using its known form in the next transition.
+    let awaiting = |phase| Awaiting {
+        job: Job {
+            stage: Stage::Running,
+            phase,
+            sheet,
+            sheets,
+            no_data: 0,
+            busy: 0,
+        },
     };
+    let sense = awaiting(Phase::SenseAfterRead {
+        side,
+        read: super::ImageRead::Stored,
+    });
+    assert_eq!(chunk.stored(), Step::Execute(sense));
     let mut end = [0; 14];
     end[0] = 0xf0;
     end[7] = 6;
     end[2] = 0x40;
-    let Step::Execute(size) = sense.replied(ScsiStatus::Good, &end) else {
-        panic!("missing dimension request");
-    };
+    let size = awaiting(Phase::PixelSize { side });
+    assert_eq!(sense.replied(ScsiStatus::Good, &end), Step::Execute(size));
     let mut dimensions = [0; 32];
     dimensions[14..16].copy_from_slice(&height.to_be_bytes());
     let Step::Finish(page) = size.replied(ScsiStatus::Good, &dimensions) else {
@@ -650,7 +692,11 @@ fn side_completion() {
             sheet,
             sheets,
         ),
-        Side::Back => (Phase::NextSheet, sheet.next(), sheets.saturating_add(1)),
+        Side::Back => (
+            Phase::NextSheet,
+            crate::scan::counters(index + 1, 0).0,
+            sheets.checked_add(1).unwrap_or(u32::MAX),
+        ),
     };
     assert_eq!(
         next.job,

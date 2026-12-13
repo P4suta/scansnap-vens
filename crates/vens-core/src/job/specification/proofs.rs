@@ -42,6 +42,38 @@ fn preflight_partition() {
 }
 
 #[kani::proof]
+#[kani::unwind(5)]
+fn height_partition() {
+    use super::{Height, dimensions};
+
+    let bytes: [u8; 34] = kani::any();
+    let length: usize = kani::any();
+    let Ok(choice) = unique(dimensions(length, &bytes)) else {
+        panic!("height rules must be exhaustive and disjoint");
+    };
+    let layout = length == 32 || length == 34;
+    assert_eq!(choice == Height::BadLength, !layout);
+    if layout {
+        let base = length - 32;
+        let lines = (u32::from(bytes[base + 12]) << 24)
+            | (u32::from(bytes[base + 13]) << 16)
+            | (u32::from(bytes[base + 14]) << 8)
+            | u32::from(bytes[base + 15]);
+        let fits = lines != 0 && lines >> 16 == 0;
+        assert_eq!(choice == Height::Lines(lines), fits);
+        assert_eq!(choice == Height::OutOfRange(lines), !fits);
+        kani::cover!(lines == 0, "no lines");
+        kani::cover!(lines == 65536, "one line beyond JPEG");
+        kani::cover!(length == 32 && lines == 9856, "bare receipt length");
+        kani::cover!(
+            length == 34 && bytes[0] == 255 && lines == 65535,
+            "opaque size prefix"
+        );
+    }
+    kani::cover!(length == 33, "no partial size prefix");
+}
+
+#[kani::proof]
 #[kani::unwind(11)]
 fn read_partition() {
     let at: Position = kani::any();

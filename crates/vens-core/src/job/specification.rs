@@ -197,6 +197,31 @@ pub(super) fn recover(origin: Origin, finding: Finding, attempts: u8) -> [(bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Height {
+    BadLength,
+    OutOfRange(u32),
+    Lines(u32),
+}
+
+// Section 8.4 defines the real length at +12 within the 32-byte body.
+// The two extra bytes don't change the body, even when they resemble a page number.
+pub(super) fn dimensions(length: usize, bytes: &[u8; 34]) -> [(bool, Height); 3] {
+    let body = matches!(length, 32 | 34);
+    let real = if length == 34 {
+        [bytes[14], bytes[15], bytes[16], bytes[17]]
+    } else {
+        [bytes[12], bytes[13], bytes[14], bytes[15]]
+    };
+    let lines = u32::from_be_bytes(real);
+    let fits = matches!(lines, 1..=65535);
+    [
+        (!body, Height::BadLength),
+        (body && !fits, Height::OutOfRange(lines)),
+        (body && fits, Height::Lines(lines)),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum End {
     Wait,
     Ask,

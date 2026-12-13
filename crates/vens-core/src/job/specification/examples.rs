@@ -24,6 +24,31 @@ const END_OF_SIDE: Sense = Sense {
 };
 
 #[test]
+fn the_real_length_excludes_padding_and_the_secondary_length() {
+    use super::{Height, dimensions};
+
+    // Section 8.4 reports three distinct lengths for the same receipt.
+    let mut bare = [0_u8; 34];
+    for (offset, value) in [(4, 10576_u32), (12, 9856), (24, 9863)] {
+        for (byte, source) in bare.iter_mut().skip(offset).zip(value.to_be_bytes()) {
+            *byte = source;
+        }
+    }
+    let mut prefixed = bare;
+    prefixed.rotate_right(2);
+    prefixed[0] = 0xff;
+    prefixed[1] = 0x80;
+    assert_eq!(unique(dimensions(32, &bare)), Ok(Height::Lines(9856)));
+    assert_eq!(unique(dimensions(34, &prefixed)), Ok(Height::Lines(9856)));
+    assert_eq!(unique(dimensions(33, &prefixed)), Ok(Height::BadLength));
+    assert_eq!(
+        unique(dimensions(34, &bare)),
+        Ok(Height::OutOfRange(9856 << 16))
+    );
+    assert_eq!(unique(dimensions(32, &prefixed)), Ok(Height::OutOfRange(0)));
+}
+
+#[test]
 fn the_exit_sensor_never_decides_where_a_sheet_is() {
     use super::{Feed, preflight};
 

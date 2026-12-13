@@ -20,6 +20,16 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::core(
+        "job::specification::proofs::height_partition",
+        &[
+            "no lines",
+            "one line beyond JPEG",
+            "bare receipt length",
+            "opaque size prefix",
+            "no partial size prefix",
+        ],
+    ),
+    Proof::core(
         "job::specification::proofs::read_partition",
         &[
             "one byte on check",
@@ -98,7 +108,12 @@ const PROOFS: &[Proof] = &[
     ),
     Proof::core(
         "job::proofs::sheet_order",
-        &["first sheet", "saturated sheet count"],
+        &[
+            "first sheet",
+            "front after page 255",
+            "second page wrap",
+            "saturated sheet count",
+        ],
     ),
     Proof::core(
         "job::proofs::page_dimensions",
