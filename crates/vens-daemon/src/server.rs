@@ -825,6 +825,37 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_http_write_returns_the_entire_page_once() {
+        let id = Uuid::from_bytes([7; 16]);
+        let page = [0xff, 0xd8, 42, 0xff, 0xd9].to_vec();
+        let mut full = Vec::new();
+        assert!(super::write_response(&mut full, &Response::Page(page.clone())).is_ok());
+        for length in 0..=full.len() {
+            let (events, inbox) = mpsc::channel();
+            let mut reply = Reply {
+                response: Response::Page(page.clone()),
+                acknowledge: Acknowledge::Page { id, events },
+            };
+            let mut sent = vec![0; length];
+            let written = super::write_response(&mut sent.as_mut_slice(), &reply.response);
+            assert_eq!(written.is_ok(), length == full.len());
+            assert!(full.starts_with(&sent));
+            if written.is_ok() {
+                reply.written(true);
+            }
+            drop(reply);
+            let expected = (length < full.len()).then(|| page.clone());
+            assert!(
+                matches!(inbox.try_recv(),
+                    Ok(Event::Transfer { id: job, returned }) if job == id && returned == expected
+                ),
+                "write stopped at byte {length}"
+            );
+            assert!(matches!(inbox.try_recv(), Err(TryRecvError::Disconnected)));
+        }
+    }
+
+    #[test]
     fn a_closed_reply_receiver_returns_the_page_to_the_current_owner_turn() {
         let (replies, receiver) = mpsc::channel();
         drop(receiver);
