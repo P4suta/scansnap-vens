@@ -140,3 +140,38 @@ fn rejected(step: Step<'_>, expected: super::ChunkError) {
         outcome: Err(JobError::Chunk(actual))
     } if actual == expected));
 }
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn busy_limit() {
+    let count: u8 = kani::any();
+    let mut request = read();
+    request.job.busy = count;
+    request.job.no_data = kani::any();
+    let step = request.replied(ScsiStatus::Busy, &[]);
+    if count < 100 {
+        let Step::Pause(delay) = step else {
+            panic!("missing busy retry");
+        };
+        assert_eq!(delay.pause(), super::Pause::Busy);
+        let Step::Execute(next) = delay.resumed() else {
+            panic!("missing retry command");
+        };
+        assert_eq!(
+            next.job,
+            Job {
+                busy: count + 1,
+                ..request.job
+            }
+        );
+    } else {
+        assert!(
+            matches!(step, Step::Execute(next) if matches!(next.job.phase, Phase::EndJob {
+                outcome: Err(JobError::RetriesExhausted(super::Pause::Busy))
+            }))
+        );
+    }
+    kani::cover!(count == 0, "first busy retry");
+    kani::cover!(count == 99, "last busy retry");
+    kani::cover!(count == 100, "busy limit");
+}
