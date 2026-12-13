@@ -124,11 +124,12 @@ impl Image {
 }
 
 pub(crate) fn prove(name: Option<&str>) -> io::Result<()> {
-    let selected = name.map(proof::select).transpose()?;
-    let image = Image::build()?;
-    match selected {
-        Some(proof) => proof.check(&image),
-        None => proof::verify_all(&image),
+    match name {
+        None => proof::verify(&Image::build()?, proof::PACKAGES),
+        Some(package) if proof::PACKAGES.contains(&package) => {
+            proof::verify(&Image::build()?, &[package])
+        }
+        Some(name) => proof::select(name)?.check(&Image::build()?),
     }
 }
 
@@ -161,7 +162,7 @@ pub(crate) fn check_source(candidate: Option<&str>) -> io::Result<()> {
 
 pub(crate) fn all() -> io::Result<()> {
     let image = Image::build()?;
-    proof::verify_all(&image)?;
+    proof::verify(&image, proof::PACKAGES)?;
     let test = "bridge::transfer::explore_transfers";
     let mut command = image.run();
     command.args([

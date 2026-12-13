@@ -112,6 +112,24 @@ fn an_unregistered_harness_stops_the_full_proof_run() {
 }
 
 #[test]
+fn the_rules_can_be_proved_without_building_a_driver_harness() {
+    let result = Fixture::new().and_then(|fixture| {
+        let run = fixture.run(&["prove", "scan-specification"], "", "1", "")?;
+        let calls = fs::read_to_string(fixture.0.path().join("commands"))?;
+        Ok(!run.status.success()
+            && String::from_utf8_lossy(&run.stderr)
+                .contains("incomplete proof inventory scan-specification")
+            && calls.lines().any(|line| {
+                line.contains("--workdir /work/verification/scan ")
+                    && line.ends_with("cargo kani list")
+            })
+            && !calls.contains("/work/crates/")
+            && !calls.contains("--harness"))
+    });
+    assert_eq!(result.ok(), Some(true));
+}
+
+#[test]
 fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
     for (selector, package, harness) in [
         (

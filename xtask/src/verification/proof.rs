@@ -677,17 +677,19 @@ fn inventory_matches(package: &str, log: &str) -> bool {
     !expected.is_empty() && total == Some(expected.len()) && names == expected
 }
 
-pub(super) fn verify_all(image: &Image) -> io::Result<()> {
+pub(super) const PACKAGES: &[&str] = &[
+    "vens-core",
+    "vens-net",
+    "vens-escl",
+    "vens-cli",
+    "vens-daemon",
+    "scan-specification",
+];
+
+pub(super) fn verify(image: &Image, packages: &[&str]) -> io::Result<()> {
     // Kani lists a whole package from its working directory.
     // The workspace also includes lint fixtures that must fail to compile.
-    for package in [
-        "vens-core",
-        "vens-net",
-        "vens-escl",
-        "vens-cli",
-        "vens-daemon",
-        "scan-specification",
-    ] {
+    for &package in packages {
         let directory = if package == "scan-specification" {
             String::from("/work/verification/scan")
         } else {
@@ -699,7 +701,10 @@ pub(super) fn verify_all(image: &Image) -> io::Result<()> {
             inventory_matches(package, log)
         })?;
     }
-    PROOFS.iter().try_for_each(|proof| proof.check(image))
+    PROOFS
+        .iter()
+        .filter(|proof| packages.contains(&proof.package))
+        .try_for_each(|proof| proof.check(image))
 }
 
 impl Proof {
