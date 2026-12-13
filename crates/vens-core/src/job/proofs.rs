@@ -175,3 +175,44 @@ fn busy_limit() {
     kani::cover!(count == 99, "last busy retry");
     kani::cover!(count == 100, "busy limit");
 }
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn no_data_limit() {
+    let count: u8 = kani::any();
+    let mut request = read();
+    request.job.no_data = count;
+    request.job.busy = kani::any();
+    let Step::Execute(sense) = request.replied(ScsiStatus::CheckCondition, &[]) else {
+        panic!("missing sense request");
+    };
+    assert_eq!(sense.job.busy, 0);
+    let no_data = [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x13];
+    let step = sense.replied(ScsiStatus::Good, &no_data);
+    if count < 100 {
+        let Step::Pause(delay) = step else {
+            panic!("missing data retry");
+        };
+        assert_eq!(delay.pause(), super::Pause::NoDataYet);
+        let Step::Execute(next) = delay.resumed() else {
+            panic!("missing retry command");
+        };
+        assert_eq!(
+            next.job,
+            Job {
+                busy: 0,
+                no_data: count + 1,
+                ..request.job
+            }
+        );
+    } else {
+        assert!(
+            matches!(step, Step::Execute(next) if matches!(next.job.phase, Phase::EndJob {
+                outcome: Err(JobError::RetriesExhausted(super::Pause::NoDataYet))
+            }))
+        );
+    }
+    kani::cover!(count == 0, "first data retry");
+    kani::cover!(count == 99, "last data retry");
+    kani::cover!(count == 100, "data limit");
+}
