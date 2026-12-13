@@ -117,11 +117,12 @@ fn command_encoding() {
     kani::cover!(accepted && operation == Operation::End, "end job");
 }
 
-// Two requests for one operation can differ only in the sender addresses.
-// Vary the two lengths independently so accepting even one trailing byte matters.
+// The command_encoding proof equates the decoder with this layout for every operation.
+// Compare two layouts without expanding the entire decoder twice.
 #[kani::proof]
-#[kani::unwind(81)]
+#[kani::unwind(21)]
 fn unique_command() {
+    let operation: Operation = kani::any();
     let first: [u8; 64] = kani::any();
     let second: [u8; 64] = kani::any();
     let left: [u8; 81] = kani::any();
@@ -129,18 +130,21 @@ fn unique_command() {
     let m: usize = kani::any();
     let n: usize = kani::any();
     kani::assume(m <= left.len() && n <= right.len());
-    let Some(operation) = decode(&first, &left[..m]) else {
-        return;
-    };
-    if decode(&second, &right[..n]) == Some(operation) {
+    if describes(operation, &first, &left[..m]) && describes(operation, &second, &right[..n]) {
         assert!(first[..16] == second[..16]);
         assert!(first[22..24] == second[22..24]);
-        assert!(first[28..] == second[28..]);
-        assert!(left[..m] == right[..n]);
-        kani::cover!(m == 0 && first != second, "different senders without data");
-        kani::cover!(m == 8 && first == second, "identical start requests");
-        kani::cover!(m == 32 && first != second, "different pre-read senders");
-        kani::cover!(m == 80 && first == second, "identical parameter requests");
+        assert!(first[28..48] == second[28..48]);
+        assert!(first[48..] == second[48..]);
+        assert_eq!(m, n);
+        let index: usize = kani::any();
+        if index < m {
+            assert_eq!(left[index], right[index]);
+        }
+        let same_sender = first[16..22] == second[16..22] && first[24..28] == second[24..28];
+        kani::cover!(m == 0 && !same_sender, "different senders without data");
+        kani::cover!(m == 8 && same_sender, "identical start requests");
+        kani::cover!(m == 32 && !same_sender, "different pre-read senders");
+        kani::cover!(m == 80 && same_sender, "identical parameter requests");
     }
 }
 
