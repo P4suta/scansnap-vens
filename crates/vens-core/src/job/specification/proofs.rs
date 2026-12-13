@@ -90,8 +90,15 @@ fn height_partition() {
             | (u32::from(bytes[base + 14]) << 8)
             | u32::from(bytes[base + 15]);
         let fits = lines != 0 && lines >> 16 == 0;
-        assert_eq!(choice == Height::Lines(lines), fits);
-        assert_eq!(choice == Height::OutOfRange(lines), !fits);
+        let expected = if fits {
+            Height::Lines(lines)
+        } else {
+            Height::OutOfRange(lines)
+        };
+        assert!(
+            choice == expected,
+            "The measured height must fit in 1 to 65535 lines."
+        );
         kani::cover!(lines == 0, "no lines");
         kani::cover!(lines == 65536, "one line beyond JPEG");
         kani::cover!(length == 32 && lines == 9856, "bare receipt length");
@@ -151,9 +158,10 @@ fn read_partition() {
     let valid_data = matches!(reply.status, 0 | 2) && identified;
     let accepted = matches!(choice, Read::Advance | Read::SequenceLimit | Read::Ask);
     assert_eq!(accepted && reply.length > 2, valid_data && reply.length > 2);
-    assert_eq!(
-        matches!(choice, Read::Ask | Read::Reject { diagnose: true, .. }),
-        reply.status == 2
+    let asks = matches!(choice, Read::Ask | Read::Reject { diagnose: true, .. });
+    assert!(
+        asks == (reply.status == 2),
+        "Every checked image read requires sense even after a prefix error."
     );
     assert_eq!(
         choice == Read::Ask,
@@ -242,11 +250,17 @@ fn diagnosis_partition() {
     assert_eq!(choice == Diagnosis::Unchecked, status != 2);
     match exchange {
         Exchange::UnreservedStatus => {
-            assert!(!request);
+            assert!(
+                !request,
+                "A sense request before reservation would close the connection."
+            );
             kani::cover!(status == 2, "checked status without a reservation");
         }
         Exchange::Reserved(Operation::Sense) => {
-            assert!(!request);
+            assert!(
+                !request,
+                "A failed sense request must stop the diagnostic chain."
+            );
             for pending in [Cleanup::ReadSense, Cleanup::EndSense] {
                 let Ok(action) = unique(cleanup(pending, status, busy)) else {
                     panic!("missing response to diagnosis");
@@ -307,7 +321,10 @@ fn sense_partition() {
     let valid = current && sense.additional <= 244 && returned >= 14 && sense.length == returned;
     let key = sense.flags % 16;
     let codes = (key, sense.code, sense.qualifier);
-    assert_eq!(finding == Finding::Invalid, !valid);
+    assert!(
+        (finding != Finding::Invalid) == valid,
+        "Current fixed sense must declare 6 to 244 additional bytes and match the 18-byte allocation limit."
+    );
     assert_eq!(finding == Finding::Empty, valid && codes == (3, 128, 3));
     assert_eq!(finding == Finding::Pending, valid && codes == (3, 128, 19));
     assert_eq!(
@@ -456,7 +473,10 @@ fn cleanup_partition() {
     };
     assert_eq!(action == Action::Wait, status == 8 && busy < 100);
     match pending {
-        Cleanup::ReadSense => assert!(matches!(action, Action::Wait | Action::SendEnd)),
+        Cleanup::ReadSense => assert!(
+            matches!(action, Action::Wait | Action::SendEnd),
+            "After diagnosing a rejected image, the host must retry a busy diagnosis or end the job."
+        ),
         Cleanup::End => {
             let expected = match unique(end(status, busy, true)) {
                 Ok(End::Wait) => Action::Wait,
