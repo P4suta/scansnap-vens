@@ -1,5 +1,5 @@
-//! The bridge accepts the settings that its capabilities offer: the feeder, RGB24, JPEG images, and 300 dpi.
-//! Each refusal names the first setting that the bridge can't honor, and every other setting holds.
+//! The bridge offers the feeder, `RGB24` color, `image/jpeg` output, and 300 dpi.
+//! Each refusal names the first setting that the bridge can't honor.
 
 use vens_escl::settings::{JobSettings, Requested, Sides, Unsupported, accept};
 
@@ -56,6 +56,21 @@ fn a_matching_format_extension_is_accepted() {
         }),
         Ok(Sides::Both)
     );
+}
+
+#[test]
+fn each_resolution_axis_takes_priority_over_an_invalid_duplex_value() {
+    for (x_resolution, y_resolution) in [(Some("600"), None), (None, Some("200"))] {
+        for duplex in [None, Some("both")] {
+            let requested = Requested {
+                x_resolution,
+                y_resolution,
+                duplex,
+                ..Requested::default()
+            };
+            assert_eq!(sides(&requested), Err(Unsupported::Resolution));
+        }
+    }
 }
 
 #[test]

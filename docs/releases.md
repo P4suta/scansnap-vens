@@ -128,7 +128,9 @@ It covers every length through the combined payload limit of 256 read replies.
 It distinguishes HTTP 404 at the end of a job, HTTP 409 for each of four failures, and HTTP 503 for a displaced reader.
 The proof ends at the response body.
 The [server tests](../crates/vens-daemon/tests/server.rs) exercise the socket connection.
-Other checks cover job identifiers, requests for a different job, and combinations of omitted, supported, and representative unsupported scan settings.
+Other checks cover job identifiers and requests for a different job.
+The [settings proof](../crates/vens-escl/src/settings/proofs.rs) combines omitted, supported, and representative unsupported settings.
+It checks the selected sides or the first error in the order of input source, color mode, document format, resolution, and duplex mode.
 These checks complement the [emulator and hardware runs](adr/verify-with-an-emulator-and-explicit-hardware-runs.md).
 
 The [recovery check](../crates/vens-cli/src/report/proofs.rs) compares the number of saved images with the sheet count after a release or trace write failure.

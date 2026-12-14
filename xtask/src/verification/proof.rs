@@ -677,8 +677,13 @@ const PROOFS: &[Proof] = &[
         &[
             "default simplex",
             "accepted duplex",
+            "input source before color mode",
+            "color mode before format",
             "conflicting document formats",
             "unequal resolution",
+            "unsupported X with omitted Y",
+            "unsupported Y with omitted X",
+            "invalid duplex alone",
         ],
     ),
     Proof::core(
