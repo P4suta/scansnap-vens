@@ -1,4 +1,4 @@
-//! Each subcommand runs on the emulator with a recorded fixture and produces what the user sees.
+//! The emulator replays scanner recordings to test command output, exit status, and saved files.
 //! The busy, keepalive, and no-paper cases come from hardware recordings.
 //! The occupied, unregistered, jam, refused release, and silent cases change recorded replies, because the scanner never showed them during the recordings.
 
@@ -321,6 +321,29 @@ fn a_second_scan_in_the_same_second_never_touches_the_first_one() {
 }
 
 #[test]
+fn a_scan_folder_collision_does_not_leave_an_empty_trace() {
+    let folder = Folder::new("trace-collision");
+    let path = folder.0.join("unused.trace");
+    assert!(fs::create_dir(folder.subfolder()).is_ok());
+    let result = contacts(
+        events(ONE_SHEET),
+        Invocation::Scan {
+            directory: folder.0.clone(),
+            target: Ipv4Addr::BROADCAST,
+            trace: Some(path),
+        },
+    );
+    assert!(result.is_some_and(|(out, log)| {
+        out.exit == Exit::Failure
+            && log.is_empty()
+            && out
+                .stderr
+                .contains("Wait one second and retry, or choose a different folder.")
+    }));
+    assert_eq!(Folder::names(&folder.0), [SUBFOLDER]);
+}
+
+#[test]
 fn a_trace_keeps_every_frame_of_each_channel_in_order() {
     let folder = Folder::new("traced");
     let path = folder.0.join("raw.trace");
@@ -353,6 +376,51 @@ fn a_trace_keeps_every_frame_of_each_channel_in_order() {
         ),
         (Some(Exit::Success), true, true, true)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_invoking_user_can_read_the_raw_trace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new("private-trace");
+    let path = folder.0.join("raw.trace");
+    let output = invoke(
+        events(ONE_SHEET),
+        Invocation::Scan {
+            directory: folder.0.clone(),
+            target: Ipv4Addr::BROADCAST,
+            trace: Some(path.clone()),
+        },
+    );
+    assert_eq!(output.map(|out| out.exit), Some(Exit::Success));
+    let mode = fs::metadata(path).map(|info| info.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o600));
+}
+
+#[test]
+fn an_existing_trace_stays_intact_without_contacting_the_scanner() {
+    let folder = Folder::new("existing-trace");
+    let path = folder.0.join("previous.trace");
+    assert!(fs::write(&path, b"previous scan").is_ok());
+    let result = contacts(
+        events(ONE_SHEET),
+        Invocation::Scan {
+            directory: folder.0.clone(),
+            target: Ipv4Addr::BROADCAST,
+            trace: Some(path.clone()),
+        },
+    );
+    let expected = failure(&format!(
+        "vens: {} already exists.\nChoose a new file for --trace.\n",
+        path.display()
+    ));
+    assert_eq!(result, Some((expected, Vec::new())));
+    assert_eq!(
+        fs::read(&path).ok().as_deref(),
+        Some(b"previous scan".as_slice())
+    );
+    assert_eq!(Folder::names(&folder.0), ["previous.trace"]);
 }
 
 #[test]
@@ -395,6 +463,33 @@ fn scan_of_an_empty_chute_says_so_and_leaves_no_folder() {
 }
 
 #[test]
+fn a_trace_in_the_scan_folder_survives_cleanup_and_the_error_names_the_folder() {
+    let folder = Folder::new("trace-in-scan-folder");
+    let path = folder.subfolder().join("empty-chute.trace");
+    let output = invoke(
+        events(EMPTY_CHUTE),
+        Invocation::Scan {
+            directory: folder.0.clone(),
+            target: Ipv4Addr::BROADCAST,
+            trace: Some(path.clone()),
+        },
+    );
+    let expected = format!(
+        "vens: no paper in the top chute; load the stack and scan again\nvens: couldn't remove the scan folder {}: ",
+        folder.subfolder().display()
+    );
+    assert!(fs::metadata(path).is_ok_and(|info| info.len() > 0));
+    assert!(output.is_some_and(|out| {
+        out.exit == Exit::Failure
+            && out.stdout.is_empty()
+            && out
+                .stderr
+                .strip_prefix(&expected)
+                .is_some_and(|reason| !reason.trim().is_empty())
+    }));
+}
+
+#[test]
 fn a_scanner_held_by_another_computer_is_explained() {
     let folder = Folder::new("occupied");
     let occupied = changed(EMPTY_CHUTE, RESERVE_REPLY, RESULT, &(-4_i32).to_be_bytes());
@@ -419,36 +514,205 @@ fn a_scanner_without_a_registered_host_is_explained() {
 }
 
 #[test]
-fn a_failure_after_saved_images_lists_them_and_says_where_they_stay() {
-    let folder = Folder::new("jam");
-    let jammed = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x01]);
-    let refused = changed(THREE_SHEETS, RELEASE_REPLY, RESULT, &(-1_i32).to_be_bytes());
-    let jam = invoke(jammed, folder.scan());
-    let _ = fs::remove_dir_all(folder.subfolder());
-    let release = invoke(refused, folder.scan());
-    let stays = format!(
-        "vens: the images above stay in {}; scan the remaining sheets again\n",
-        folder.subfolder().display()
+fn a_repeated_front_identifier_preserves_only_the_first_three_sides() {
+    let folder = Folder::new("repeated-front");
+    let path = folder.subfolder();
+    let result = vens_emulator::repeated_front().and_then(|frames| invoke(frames, folder.scan()));
+    let names = [
+        "sheet-001-front.jpg",
+        "sheet-001-back.jpg",
+        "sheet-002-front.jpg",
+    ];
+    let paths = names.map(|name| path.join(name));
+    let expected = format!(
+        "{}{}\n",
+        images(&path, 1),
+        path.join("sheet-002-front.jpg").display()
     );
     assert_eq!(
-        (jam, release),
-        (
-            Some(Output {
-                stdout: images(&folder.subfolder(), 3),
-                stderr: format!(
-                    "vens: paper jam; open the scanner, remove the paper, and scan the remaining sheets again\n{stays}"
-                ),
-                exit: Exit::Failure,
-            }),
-            Some(Output {
-                stdout: images(&folder.subfolder(), 3),
-                stderr: format!(
-                    "vens: 3 sheets scanned, but the scanner refused the release with result -1\n{stays}"
-                ),
-                exit: Exit::Failure,
-            }),
-        )
+        result,
+        Some(Output {
+            stdout: expected,
+            stderr: format!(
+                "vens: expected image page ID 3, received 2.\nvens: saved images are in {}.\nOnly the front of sheet 2 was saved.\nReload sheet 2 and any sheets that follow it.\n",
+                path.display()
+            ),
+            exit: Exit::Failure,
+        })
     );
+    assert_eq!(Folder::names(&path).len(), 3);
+    for (file, tag) in paths.iter().zip(b"ABC") {
+        assert_eq!(
+            fs::read(file).ok().and_then(|image| image.get(6).copied()),
+            Some(*tag)
+        );
+    }
+}
+
+#[test]
+fn a_height_larger_than_the_received_back_leaves_the_front_intact() {
+    let folder = Folder::new("excess-height");
+    let fourth_size = 127;
+    let events = changed(THREE_SHEETS, fourth_size, 12, &10577_u32.to_be_bytes());
+    let path = folder.subfolder();
+    assert_eq!(
+        invoke(events, folder.scan()),
+        Some(Output {
+            stdout: format!(
+                "{}{}\n",
+                images(&path, 1),
+                path.join("sheet-002-front.jpg").display()
+            ),
+            stderr: format!(
+                "vens: an image couldn't be saved: the scanner reported 10577 lines for a JPEG with 3656 lines.\nvens: saved images are in {}.\nOnly the front of sheet 2 was saved.\nReload sheet 2 and any sheets that follow it.\n",
+                path.display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+    assert_eq!(Folder::names(&path).len(), 3);
+}
+
+#[test]
+fn a_missing_end_marker_names_the_incomplete_image_and_the_sheet_to_reload() {
+    let folder = Folder::new("incomplete-back");
+    let result = vens_emulator::incomplete_back().and_then(|frames| invoke(frames, folder.scan()));
+    let path = folder.subfolder();
+    let last = path.join("sheet-002-front.jpg");
+    assert_eq!(
+        result,
+        Some(Output {
+            stdout: format!("{}{}\n", images(&path, 1), last.display()),
+            stderr: format!(
+                "vens: an image couldn't be saved: the scanner sent an incomplete JPEG.\nvens: saved images are in {}.\nOnly the front of sheet 2 was saved.\nReload sheet 2 and any sheets that follow it.\n",
+                path.display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+    assert_eq!(Folder::names(&path).len(), 3);
+}
+
+#[test]
+fn a_jam_after_saved_images_lists_them_and_says_where_they_stay() {
+    let folder = Folder::new("jam");
+    let jammed = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x01]);
+    assert_eq!(
+        invoke(jammed, folder.scan()),
+        Some(Output {
+            stdout: images(&folder.subfolder(), 3),
+            stderr: format!(
+                "vens: paper jam.\nOpen the scanner and remove the jammed paper.\nvens: saved images are in {}.\nIf sheets remain, resume with sheet 4.\n",
+                folder.subfolder().display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+}
+
+#[test]
+fn a_possible_open_feeder_prompts_a_check_and_preserves_the_reported_code() {
+    let folder = Folder::new("cover");
+    let events = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x02]);
+    assert_eq!(
+        invoke(events, folder.scan()),
+        Some(Output {
+            stdout: images(&folder.subfolder(), 3),
+            stderr: format!(
+                "vens: the scanner reported condition 3/80/02.\nCheck that the top of the document feeder is closed.\nvens: saved images are in {}.\nIf sheets remain, resume with sheet 4.\n",
+                folder.subfolder().display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+}
+
+#[test]
+fn an_uncertain_feed_reports_the_code_instead_of_guessing_a_physical_sheet_number() {
+    let folder = Folder::new("overlap");
+    let events = changed(THREE_SHEETS, LAST_SENSE, QUALIFIER, &[0x07]);
+    assert_eq!(
+        invoke(events, folder.scan()),
+        Some(Output {
+            stdout: images(&folder.subfolder(), 3),
+            stderr: format!(
+                "vens: the scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them.\nvens: saved images are in {}.\nCompare the saved images with the originals.\nResume with the first missing or incomplete sheet.\n",
+                folder.subfolder().display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+}
+
+#[test]
+fn a_failed_release_after_a_complete_scan_needs_no_rescan() {
+    let folder = Folder::new("release");
+    let refused = changed(THREE_SHEETS, RELEASE_REPLY, RESULT, &(-1_i32).to_be_bytes());
+    assert_eq!(
+        invoke(refused, folder.scan()),
+        Some(Output {
+            stdout: images(&folder.subfolder(), 3),
+            stderr: format!(
+                "vens: 3 sheets scanned, but the scanner refused the release with result -1\nvens: all 6 images are in {}.\nNo rescan is needed.\n",
+                folder.subfolder().display()
+            ),
+            exit: Exit::Failure,
+        })
+    );
+    assert_eq!(Folder::names(&folder.subfolder()).len(), 6);
+}
+
+#[test]
+fn a_release_error_cannot_hide_a_missing_pair_of_images() {
+    use vens_net::{
+        control::ControlError,
+        operation::Failure,
+        session::{JobFailure, SessionError},
+    };
+
+    let run: ScanRun<&str, _> = ScanRun {
+        outcome: Err(Failure::Session(SessionError::Job(JobFailure::Release {
+            summary: vens_core::job::Summary { sheets: 3 },
+            failure: ControlError::Release(-1),
+        }))),
+        keepalive_failure: None,
+    };
+    let images = ["front1", "back1", "front2", "back2"].map(PathBuf::from);
+    let output = scan_output(&run, &images, Path::new("scans"), None);
+    assert_eq!(output.exit, Exit::Failure);
+    assert!(output.stderr.contains("resume with sheet 3"));
+    assert!(!output.stderr.contains("No rescan is needed"));
+}
+
+#[test]
+fn a_trace_write_failure_needs_no_rescan_when_all_images_were_saved() {
+    let run: ScanRun<&str, _> = ScanRun {
+        outcome: Ok(Scanned {
+            sheets: 1,
+            keepalive_replies: 2,
+        }),
+        keepalive_failure: None,
+    };
+    let files = ["front.jpg", "back.jpg"].map(PathBuf::from);
+    let report = |written: &[PathBuf]| {
+        scan_output(
+            &run,
+            written,
+            Path::new("scans"),
+            Some((Path::new("scan.trace"), std::io::Error::other("disk full"))),
+        )
+    };
+    assert_eq!(
+        report(&files),
+        Output {
+            stdout: "front.jpg\nback.jpg\nsheets: 1\nkeepalive replies: 2\n".to_owned(),
+            stderr: "vens: all 2 images are in scans.\nNo rescan is needed.\nvens: the trace scan.trace stopped early: disk full\n".to_owned(),
+            exit: Exit::Failure,
+        }
+    );
+    let partial = report(&[PathBuf::from("front.jpg")]);
+    assert!(partial.stderr.contains("Reload sheet 1"));
+    assert!(!partial.stderr.contains("No rescan is needed"));
 }
 
 #[test]
@@ -512,5 +776,56 @@ fn a_scan_that_feeds_no_sheet_fails() {
     assert_eq!(
         scan_output(&run, &[], Path::new("scans"), None),
         failure("vens: the scanner fed no sheet; check that the stack sits in the top chute\n")
+    );
+}
+
+fn job_message(error: vens_core::job::JobError) -> String {
+    use vens_net::{
+        operation::Failure,
+        scan::ScanError,
+        session::{JobFailure, SessionError},
+    };
+
+    vens_cli::report::failure(&Failure::<&str, &str>::Session(SessionError::Job(
+        JobFailure::Scan {
+            failure: ScanError::Job(error),
+            release: Ok(()),
+        },
+    )))
+}
+
+#[test]
+fn an_unusable_image_prefix_reports_what_the_scanner_sent() {
+    use vens_core::{image::ChunkError, job::JobError};
+
+    let errors = [
+        ChunkError::SequenceMismatch {
+            expected: 7,
+            actual: 5,
+        },
+        ChunkError::Truncated {
+            expected: 2,
+            actual: 1,
+        },
+    ];
+    assert_eq!(
+        errors.map(|error| job_message(JobError::Chunk(error))),
+        [
+            "expected image sequence number 7, received 5.",
+            "the image reply contained 1 of 2 prefix bytes.",
+        ]
+    );
+}
+
+#[test]
+fn an_invalid_page_height_reports_the_full_supported_range() {
+    use vens_core::job::JobError;
+
+    assert_eq!(
+        [0, 65_536].map(|lines| job_message(JobError::HeightOutOfRange { lines })),
+        [
+            "the scanner reported a page height of 0 lines.\nSupported heights range from 1 to 65535 lines.",
+            "the scanner reported a page height of 65536 lines.\nSupported heights range from 1 to 65535 lines.",
+        ]
     );
 }

@@ -44,6 +44,7 @@ pub enum ScanError<P, K> {
 /// # Errors
 ///
 /// Fails when the command channel fails, the sink fails, or the job ends with an error.
+/// A disconnect during cleanup leaves the original job or storage error in place.
 pub fn run<S: Stream, C: Clock, A: Keepalive, K: PageSink>(
     channel: &mut CommandChannel<S>,
     clock: &mut C,
@@ -52,13 +53,19 @@ pub fn run<S: Stream, C: Clock, A: Keepalive, K: PageSink>(
     buffer: &mut [u8],
 ) -> Result<Summary, ScanError<S::Error, K::Error>> {
     let mut step = start();
-    loop {
+    let mut storage_failure = None;
+    let result = loop {
         step = match step {
             Step::Execute(awaiting) => {
                 keepalive.tick(clock.now());
-                let reply = channel
-                    .execute(&awaiting.command(), buffer)
-                    .map_err(ScanError::Channel)?;
+                let reply = match channel.execute(&awaiting.command(), buffer) {
+                    Ok(reply) => reply,
+                    Err(error) => {
+                        break Err(awaiting
+                            .prior_failure()
+                            .map_or(ScanError::Channel(error), ScanError::Job));
+                    }
+                };
                 awaiting.replied(reply.status, reply.data)
             }
             Step::Pause(paused) => {
@@ -66,21 +73,33 @@ pub fn run<S: Stream, C: Clock, A: Keepalive, K: PageSink>(
                 paused.resumed()
             }
             Step::Store(storing) => {
-                sink.append(storing.sheet_number(), storing.side(), storing.data())
-                    .map_err(ScanError::Sink)?;
-                storing.stored()
+                match sink.append(storing.sheet_number(), storing.side(), storing.data()) {
+                    Ok(()) => storing.stored(),
+                    Err(error) => {
+                        storage_failure = Some(error);
+                        storing.rejected()
+                    }
+                }
             }
             Step::Finish(finishing) => {
-                sink.finish(
+                match sink.finish(
                     finishing.sheet_number(),
                     finishing.side(),
                     finishing.height(),
-                )
-                .map_err(ScanError::Sink)?;
-                finishing.finished()
+                ) {
+                    Ok(()) => finishing.finished(),
+                    Err(error) => {
+                        storage_failure = Some(error);
+                        finishing.rejected()
+                    }
+                }
             }
-            Step::Done(summary) => return Ok(summary),
-            Step::Failed(error) => return Err(ScanError::Job(error)),
+            Step::Done(summary) => break Ok(summary),
+            Step::Failed(error) => break Err(ScanError::Job(error)),
         };
+    };
+    match storage_failure {
+        Some(error) => Err(ScanError::Sink(error)),
+        None => result,
     }
 }

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 const INTERVAL: u64 = 15_000;
 const RETRY: u64 = 500;
 const ATTEMPTS: u8 = 3;
@@ -41,7 +44,7 @@ impl Schedule {
     pub const fn starting(now: Elapsed) -> Self {
         Self {
             start: now.0,
-            round: now.0,
+            round: 0,
             sent: 0,
             answered: false,
             last: now.0,
@@ -57,22 +60,24 @@ impl Schedule {
         }
     }
 
-    /// Tells whether a keepalive goes out at `now`, and returns the schedule that counts it.
+    /// Returns the keepalive decision at `now` and the updated schedule.
     #[must_use]
     pub fn poll(self, now: Elapsed) -> (Self, Due) {
-        let round = self.round_at(now.0);
+        self.poll_in_round(now, self.round_number(now.0))
+    }
+
+    fn poll_in_round(self, now: Elapsed, round: u64) -> (Self, Due) {
         let schedule = if round > self.round {
             Self {
                 round,
                 sent: 0,
                 answered: false,
-                last: round,
                 ..self
             }
         } else {
             self
         };
-        let spaced = schedule.sent == 0 || now.0 >= schedule.last.saturating_add(RETRY);
+        let spaced = schedule.sent == 0 || now.0.saturating_sub(schedule.last) >= RETRY;
         if schedule.answered || schedule.sent >= ATTEMPTS || !spaced {
             return (schedule, Due::Wait);
         }
@@ -86,11 +91,9 @@ impl Schedule {
         )
     }
 
-    fn round_at(self, now: u64) -> u64 {
-        let rounds = now
-            .saturating_sub(self.start)
+    fn round_number(self, now: u64) -> u64 {
+        now.saturating_sub(self.start)
             .checked_div(INTERVAL)
-            .unwrap_or(0);
-        self.start.saturating_add(rounds.saturating_mul(INTERVAL))
+            .unwrap_or(0)
     }
 }

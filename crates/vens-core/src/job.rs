@@ -1,3 +1,15 @@
+#[cfg(kani)]
+mod proofs;
+#[cfg(kani)]
+mod refinement;
+#[cfg(kani)]
+mod specification;
+
+#[cfg(kani)]
+pub use specification::{FeederNotice, Handoff, Inquiry, Sense};
+
+use core::num::NonZeroU16;
+
 use crate::{
     command::ScsiStatus,
     image::{Chunk, ChunkError, PixelSize, PixelSizeError},
@@ -7,15 +19,18 @@ use crate::{
 };
 
 const NO_DATA_RETRIES: u8 = 100;
-const BUSY_RETRIES: u8 = 100;
+/// The number of retries after the first busy reply to each command under a reservation.
+pub const BUSY_RETRIES: u8 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum Pause {
     NoDataYet,
     Busy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum JobError {
     NoPaper,
     UnsupportedPaperPath,
@@ -25,6 +40,7 @@ pub enum JobError {
     Status(StatusError),
     Sense(SenseError),
     Chunk(ChunkError),
+    StorageFailed,
     PixelSize(PixelSizeError),
     HeightOutOfRange { lines: u32 },
     RetriesExhausted(Pause),
@@ -51,17 +67,25 @@ enum Phase {
     Start,
     NextSheet,
     Read { side: Side, sequence: Sequence },
-    SenseAfterRead { side: Side, sequence: Sequence },
+    SenseAfterRead { side: Side, read: ImageRead },
+    SenseAfterRejectedRead { error: JobError },
     SenseAfterNextSheet,
     SenseAfterRefusal,
     PixelSize { side: Side },
     EndJob { outcome: Result<(), JobError> },
+    SenseAfterEnd { outcome: Result<(), JobError> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AfterStore {
-    NextRead { sequence: Sequence },
-    Sense { sequence: Sequence },
+    NextRead,
+    Sense,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageRead {
+    Empty(Sequence),
+    Stored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +113,7 @@ pub struct Paused {
 pub struct Storing<'reply> {
     job: Job,
     side: Side,
+    sequence: Sequence,
     data: &'reply [u8],
     then: AfterStore,
 }
@@ -97,7 +122,7 @@ pub struct Storing<'reply> {
 pub struct Finishing {
     job: Job,
     side: Side,
-    height: u16,
+    height: NonZeroU16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,16 +165,31 @@ impl Job {
         }
     }
 
+    const fn prior_failure(self) -> Option<JobError> {
+        if let Phase::SenseAfterRejectedRead { error: first }
+        | Phase::EndJob {
+            outcome: Err(first),
+        }
+        | Phase::SenseAfterEnd {
+            outcome: Err(first),
+        } = self.phase
+        {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
     const fn fail(self, error: JobError) -> Step<'static> {
+        let error = match self.prior_failure() {
+            Some(first) => first,
+            None => error,
+        };
         match (self.phase, self.stage) {
-            (
-                Phase::EndJob {
-                    outcome: Err(first),
-                },
-                _,
-            ) => Step::Failed(first),
-            (Phase::EndJob { outcome: Ok(()) }, _) | (_, Stage::Setup) => Step::Failed(error),
-            (_, Stage::Running) => self.execute(Phase::EndJob {
+            (Phase::EndJob { .. } | Phase::SenseAfterEnd { .. }, _) | (_, Stage::Setup) => {
+                Step::Failed(error)
+            }
+            (_, Stage::Running) => Self { busy: 0, ..self }.execute(Phase::EndJob {
                 outcome: Err(error),
             }),
         }
@@ -198,31 +238,73 @@ impl Job {
         }
     }
 
-    fn after_read(self, data: &[u8], side: Side, sequence: Sequence) -> Step<'_> {
-        match Chunk::split(data) {
-            Ok(chunk) if chunk.data.is_empty() => self.next_read(side, sequence),
-            Ok(chunk) => Step::Store(Storing {
-                job: Self { no_data: 0, ..self },
-                side,
-                data: chunk.data,
-                then: AfterStore::NextRead { sequence },
-            }),
-            Err(error) => self.fail(JobError::Chunk(error)),
+    fn image_chunk(
+        self,
+        data: &[u8],
+        side: Side,
+        sequence: Sequence,
+    ) -> Result<Chunk<'_>, ChunkError> {
+        let chunk = Chunk::split(data)?;
+        let expected = self.sheet.page(side);
+        if chunk.page != expected {
+            return Err(ChunkError::PageMismatch {
+                expected,
+                actual: chunk.page,
+            });
+        }
+        if chunk.sequence != sequence.byte() {
+            return Err(ChunkError::SequenceMismatch {
+                expected: sequence.byte(),
+                actual: chunk.sequence,
+            });
+        }
+        Ok(chunk)
+    }
+
+    const fn reject_read(self, error: JobError, then: AfterStore) -> Step<'static> {
+        match then {
+            AfterStore::NextRead => self.fail(error),
+            AfterStore::Sense => self.execute(Phase::SenseAfterRejectedRead { error }),
         }
     }
 
-    fn after_read_sense(self, data: &[u8], side: Side, sequence: Sequence) -> Step<'static> {
-        let first_read_of_sheet = side == Side::Front && sequence == Sequence::FIRST;
-        match sense::decode(data) {
-            Ok(Condition::EndOfSide) => {
+    fn after_read(self, data: &[u8], side: Side, sequence: Sequence, then: AfterStore) -> Step<'_> {
+        let bytes = match self.image_chunk(data, side, sequence) {
+            Ok(chunk) => chunk.data,
+            Err(_) if data.is_empty() && then == AfterStore::Sense => &[],
+            Err(error) => return self.reject_read(JobError::Chunk(error), then),
+        };
+        if bytes.is_empty() {
+            return match then {
+                AfterStore::NextRead => self.next_read(side, sequence),
+                AfterStore::Sense => self.execute(Phase::SenseAfterRead {
+                    side,
+                    read: ImageRead::Empty(sequence),
+                }),
+            };
+        }
+        Step::Store(Storing {
+            job: Self { no_data: 0, ..self },
+            side,
+            sequence,
+            data: bytes,
+            then,
+        })
+    }
+
+    fn after_read_sense(self, data: &[u8], side: Side, read: ImageRead) -> Step<'static> {
+        match (sense::decode(data), read) {
+            (Ok(Condition::EndOfSide), _) => {
                 Self { no_data: 0, ..self }.execute(Phase::PixelSize { side })
             }
-            Ok(Condition::NoDataYet) => self.pause_for_data(side, sequence),
-            Ok(Condition::NoPaper) if first_read_of_sheet => {
+            (Ok(Condition::NoDataYet), ImageRead::Empty(sequence)) => {
+                self.pause_for_data(side, sequence)
+            }
+            (Ok(Condition::NoPaper), ImageRead::Empty(Sequence::FIRST)) if side == Side::Front => {
                 self.execute(Phase::EndJob { outcome: Ok(()) })
             }
-            Ok(condition) => self.fail(JobError::Condition(condition)),
-            Err(error) => self.fail(JobError::Sense(error)),
+            (Ok(condition), _) => self.fail(JobError::Condition(condition)),
+            (Err(error), _) => self.fail(JobError::Sense(error)),
         }
     }
 
@@ -243,13 +325,13 @@ impl Job {
 
     fn after_pixel_size(self, data: &[u8], side: Side) -> Step<'static> {
         match PixelSize::decode(data).map(|size| size.real_height()) {
-            Ok(lines) => match u16::try_from(lines) {
-                Ok(height) => Step::Finish(Finishing {
+            Ok(lines) => match u16::try_from(lines).ok().and_then(NonZeroU16::new) {
+                Some(height) => Step::Finish(Finishing {
                     job: self,
                     side,
                     height,
                 }),
-                Err(_) => self.fail(JobError::HeightOutOfRange { lines }),
+                None => self.fail(JobError::HeightOutOfRange { lines }),
             },
             Err(error) => self.fail(JobError::PixelSize(error)),
         }
@@ -270,10 +352,14 @@ impl Job {
                 side: Side::Front,
                 sequence: Sequence::FIRST,
             }),
-            Phase::Read { side, sequence } => self.after_read(data, side, sequence),
-            Phase::SenseAfterRead { side, sequence } => self.after_read_sense(data, side, sequence),
+            Phase::Read { side, sequence } => {
+                self.after_read(data, side, sequence, AfterStore::NextRead)
+            }
+            Phase::SenseAfterRead { side, read } => self.after_read_sense(data, side, read),
             Phase::SenseAfterNextSheet => self.after_sheet_sense(data),
-            Phase::SenseAfterRefusal => self.after_refusal_sense(data),
+            Phase::SenseAfterRejectedRead { .. }
+            | Phase::SenseAfterRefusal
+            | Phase::SenseAfterEnd { .. } => self.after_refusal_sense(data),
             Phase::PixelSize { side } => self.after_pixel_size(data, side),
             Phase::EndJob { outcome } => self.conclude(outcome),
         }
@@ -282,19 +368,15 @@ impl Job {
     fn check(self, data: &[u8]) -> Step<'_> {
         match self.phase {
             Phase::NextSheet => self.execute(Phase::SenseAfterNextSheet),
-            Phase::Read { side, sequence } => match Chunk::split(data) {
-                Ok(chunk) if !chunk.data.is_empty() => Step::Store(Storing {
-                    job: Self { no_data: 0, ..self },
-                    side,
-                    data: chunk.data,
-                    then: AfterStore::Sense { sequence },
-                }),
-                Ok(_) | Err(_) => self.execute(Phase::SenseAfterRead { side, sequence }),
-            },
+            Phase::Read { side, sequence } => {
+                self.after_read(data, side, sequence, AfterStore::Sense)
+            }
             Phase::SenseAfterRead { .. }
+            | Phase::SenseAfterRejectedRead { .. }
             | Phase::SenseAfterNextSheet
-            | Phase::SenseAfterRefusal => self.fail(JobError::SenseUnavailable),
-            Phase::EndJob { outcome } => self.conclude(outcome),
+            | Phase::SenseAfterRefusal
+            | Phase::SenseAfterEnd { .. } => self.fail(JobError::SenseUnavailable),
+            Phase::EndJob { outcome } => self.execute(Phase::SenseAfterEnd { outcome }),
             Phase::CancelRead
             | Phase::PreRead
             | Phase::Parameters
@@ -306,6 +388,12 @@ impl Job {
 }
 
 impl Awaiting {
+    /// Preserves the first failure if the channel closes during cleanup.
+    #[must_use]
+    pub const fn prior_failure(&self) -> Option<JobError> {
+        self.job.prior_failure()
+    }
+
     #[must_use]
     pub fn command(&self) -> Command {
         let sheet = self.job.sheet;
@@ -318,8 +406,10 @@ impl Awaiting {
             Phase::NextSheet => Command::next_sheet(),
             Phase::Read { side, sequence } => Command::read_image(side, sheet, sequence),
             Phase::SenseAfterRead { .. }
+            | Phase::SenseAfterRejectedRead { .. }
             | Phase::SenseAfterNextSheet
-            | Phase::SenseAfterRefusal => Command::request_sense(),
+            | Phase::SenseAfterRefusal
+            | Phase::SenseAfterEnd { .. } => Command::request_sense(),
             Phase::PixelSize { side } => Command::read_pixel_size(side, sheet),
             Phase::EndJob { .. } => Command::end_job(),
         }
@@ -365,13 +455,19 @@ impl<'reply> Storing<'reply> {
         self.data
     }
 
+    /// Stops the job after a storage failure and requests any outstanding diagnosis.
+    #[must_use]
+    pub const fn rejected(self) -> Step<'static> {
+        self.job.reject_read(JobError::StorageFailed, self.then)
+    }
+
     #[must_use]
     pub fn stored(self) -> Step<'static> {
         match self.then {
-            AfterStore::NextRead { sequence } => self.job.next_read(self.side, sequence),
-            AfterStore::Sense { sequence } => self.job.execute(Phase::SenseAfterRead {
+            AfterStore::NextRead => self.job.next_read(self.side, self.sequence),
+            AfterStore::Sense => self.job.execute(Phase::SenseAfterRead {
                 side: self.side,
-                sequence,
+                read: ImageRead::Stored,
             }),
         }
     }
@@ -390,7 +486,13 @@ impl Finishing {
 
     #[must_use]
     pub const fn height(&self) -> u16 {
-        self.height
+        self.height.get()
+    }
+
+    /// Ends the job without advancing the side or sheet count.
+    #[must_use]
+    pub const fn rejected(self) -> Step<'static> {
+        self.job.fail(JobError::StorageFailed)
     }
 
     #[must_use]

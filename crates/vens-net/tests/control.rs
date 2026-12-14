@@ -1,4 +1,4 @@
-//! The exchange follows sections 4, 5.3, and 5.4 of the ix1300-wifi protocol document.
+//! The exchange follows sections 4, 5.3, and 5.4 of the `ix1300-wifi` protocol document.
 
 use std::collections::VecDeque;
 
@@ -51,7 +51,8 @@ fn greeting() -> Vec<u8> {
 }
 
 fn reply(length: usize, result: i32) -> Vec<u8> {
-    let mut frame = [[0; 4], *b"VENS", result.to_be_bytes()].concat();
+    let declared = u32::try_from(length).unwrap_or_default().to_be_bytes();
+    let mut frame = [declared, *b"VENS", result.to_be_bytes()].concat();
     frame.resize(length, 0);
     frame
 }

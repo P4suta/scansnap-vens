@@ -1,9 +1,8 @@
 use std::{
     fmt,
-    fs::OpenOptions,
     io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket},
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -73,7 +72,7 @@ impl fmt::Display for SinkError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, error } => write!(formatter, "{}: {error}", path.display()),
-            Self::Image(error) => write!(formatter, "the image header is malformed ({error:?})"),
+            Self::Image(error) => fmt::Display::fmt(error, formatter),
         }
     }
 }
@@ -99,6 +98,21 @@ impl DirectorySink {
     pub fn written(&self) -> &[PathBuf] {
         &self.written
     }
+
+    fn publish(&self, path: &Path, image: &[u8]) -> io::Result<()> {
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            const IMAGE_MODE_BEFORE_UMASK: u32 = 0o666;
+            builder.permissions(std::fs::Permissions::from_mode(IMAGE_MODE_BEFORE_UMASK));
+        }
+        let mut stage = builder.suffix(".part").tempfile_in(&self.directory)?;
+        stage.write_all(image)?;
+        stage.as_file().sync_all()?;
+        stage.persist_noclobber(path).map_err(|error| error.error)?;
+        Ok(())
+    }
 }
 
 impl PageSink for DirectorySink {
@@ -111,19 +125,14 @@ impl PageSink for DirectorySink {
 
     fn finish(&mut self, sheet: u32, side: Side, height: u16) -> Result<(), SinkError> {
         let mut image = std::mem::take(&mut self.image);
-        jpeg::set_height(&mut image, height).map_err(SinkError::Image)?;
+        jpeg::finish_page(&mut image, height).map_err(SinkError::Image)?;
         let side = match side {
             Side::Front => "front",
             Side::Back => "back",
         };
         let number = sheet.saturating_add(1);
         let path = self.directory.join(format!("sheet-{number:03}-{side}.jpg"));
-        let written = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .and_then(|mut file| file.write_all(&image));
-        if let Err(error) = written {
+        if let Err(error) = self.publish(&path, &image) {
             return Err(SinkError::Io { path, error });
         }
         self.written.push(path);
@@ -140,7 +149,7 @@ pub struct UdpPort {
 impl UdpPort {
     /// # Errors
     ///
-    /// Fails when the socket can't be bound or configured.
+    /// Fails if the system can't bind the socket, enable broadcasts, or configure the read timeout.
     pub fn open(deadline: Duration) -> io::Result<Self> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, ANY_PORT))?;
         socket.set_broadcast(true)?;
@@ -201,7 +210,7 @@ pub struct TcpPort(TcpStream);
 impl TcpPort {
     /// # Errors
     ///
-    /// Fails when the peer doesn't accept within the deadline or the socket can't be configured.
+    /// Fails if the system can't connect to the peer or configure the stream.
     pub fn connect(address: SocketAddrV4, deadline: Duration) -> io::Result<Self> {
         let stream = TcpStream::connect_timeout(&SocketAddr::V4(address), deadline)?;
         stream.set_read_timeout(Some(deadline))?;

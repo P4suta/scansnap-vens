@@ -24,9 +24,9 @@ const LIMITS: Limits = Limits {
     head: 16_384,
     body: 8_192,
 };
-/// Gives each request this long to arrive in full; eSCL requests are a few kilobytes at most.
+/// Limits how long the server waits for the full request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// Leaves room for a page of several megabytes over a slow wireless link.
+/// Limits the time to write a page over a slow wireless link.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const USAGE_FAILURE: u8 = 2;
 
@@ -40,7 +40,7 @@ impl Networks for System {
     }
 }
 
-/// Draws the job identifier seed from the randomly keyed hasher that the standard library seeds from the system.
+/// Derives the job identifier seed from the standard library's `RandomState`.
 fn seed() -> [u8; 16] {
     let keys = RandomState::new();
     let [high, low] = [0_u8, 1].map(|input| keys.hash_one(input).to_be_bytes());
@@ -100,7 +100,8 @@ fn register_dns_sd(port: u16, uuid: Uuid, log: &mut Stderr) {
 
 /// Listens on IPv6 and IPv4 wherever the host permits.
 ///
-/// A dual-stack IPv6 socket already takes the IPv4 port, so the IPv4 bind may fail beside it; a host with IPv6-only sockets keeps both.
+/// A dual-stack IPv6 socket can occupy the IPv4 port and prevent a separate bind.
+/// Hosts with IPv6-only sockets can keep both listeners.
 fn bind(port: u16) -> io::Result<Vec<TcpListener>> {
     match (
         TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)),
@@ -181,6 +182,7 @@ fn main() -> ExitCode {
         }) => serve(port, target, uuid, Some(folder)),
         Ok(Invocation::AvahiService { port, uuid }) => print(&avahi_service(port, uuid)),
         Ok(Invocation::Help) => print(USAGE),
+        Ok(Invocation::Version) => print(concat!("vensd ", env!("CARGO_PKG_VERSION"), "\n")),
         Err(error) => match write!(io::stderr().lock(), "vensd: {error}\n{USAGE}") {
             Ok(()) => ExitCode::from(USAGE_FAILURE),
             Err(_) => ExitCode::FAILURE,

@@ -10,4 +10,5 @@ publish = false
 workspace = true
 
 [dependencies]
+tempfile.workspace = true
 vens-core.workspace = true

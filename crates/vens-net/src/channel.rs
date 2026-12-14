@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use vens_core::{
     Ipv4Address, MacAddress,
     command::{ReplyHeader, ReplyHeaderError, ScsiStatus},
@@ -48,7 +51,7 @@ pub struct CommandChannel<S> {
 impl<S: Stream> CommandChannel<S> {
     /// # Errors
     ///
-    /// Fails when the stream fails or the scanner's greeting is not the accepted one.
+    /// Fails on a stream error or an invalid scanner greeting.
     pub fn open(
         mut stream: S,
         mac: MacAddress,
@@ -62,7 +65,7 @@ impl<S: Stream> CommandChannel<S> {
 
     /// # Errors
     ///
-    /// Fails when the stream fails, the reply header is refused, or the reply data exceeds the buffer.
+    /// Fails on a stream error, an invalid reply header, or a reply larger than the buffer.
     pub fn execute<'buffer>(
         &mut self,
         command: &Command,

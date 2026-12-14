@@ -13,9 +13,9 @@ use vens_net::{
     scan::PageSink,
 };
 
-const IMAGE: [u8; 21] = [
+const IMAGE: [u8; 28] = [
     0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x29, 0x50, 0x0A, 0x20, 0x01, 0x01, 0x11, 0x00, 0xFF,
-    0xDA, 0x00, 0x02, 0xFF, 0xD9,
+    0xDA, 0, 8, 1, 1, 0, 0, 63, 0, 0, 0xFF, 0xD9,
 ];
 const HEIGHT_OFFSET: usize = 7;
 
@@ -141,7 +141,107 @@ fn each_finished_side_becomes_one_file_with_the_corrected_height() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn published_images_inherit_the_normal_creation_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let modes = (|| {
+        let scratch = Scratch::create("permissions").ok()?;
+        let reference = fs::File::create_new(scratch.0.join("reference")).ok()?;
+        let mut sink = DirectorySink::new(scratch.0.clone());
+        sink.append(0, Side::Front, &IMAGE).ok()?;
+        sink.finish(0, Side::Front, 9856).ok()?;
+        let file = fs::metadata(sink.written().first()?).ok()?;
+        Some((
+            file.permissions().mode(),
+            reference.metadata().ok()?.permissions().mode(),
+        ))
+    })();
+    assert!(
+        modes.is_some_and(|(image, reference)| image == reference),
+        "{modes:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_short_write_leaves_only_the_completed_side() {
+    const CHILD: &str = "VENS_TEST_LIMITED_WRITER";
+    if env::var_os(CHILD).is_none() {
+        let run = env::current_exe().and_then(|binary| {
+            process::Command::new("sh")
+                .args(["-c", r#"trap '' XFSZ && ulimit -f 1 && exec "$@""#, "limit"])
+                .arg(binary)
+                .args(["--exact", "a_short_write_leaves_only_the_completed_side"])
+                .env(CHILD, "1")
+                .output()
+        });
+        assert!(
+            run.as_ref().is_ok_and(|out| out.status.success()
+                && String::from_utf8_lossy(&out.stdout).contains("1 passed")),
+            "{run:?}"
+        );
+        return;
+    }
+    let result = (|| {
+        let scratch = Scratch::create("short-write").ok()?;
+        let mut sink = DirectorySink::new(scratch.0.clone());
+        assert!(sink.append(0, Side::Front, &IMAGE).is_ok());
+        assert!(sink.finish(0, Side::Front, 9856).is_ok());
+        let mut large = IMAGE.to_vec();
+        large.resize(8192, 0);
+        assert!(sink.append(0, Side::Back, &large).is_ok());
+        assert!(
+            matches!(sink.finish(0, Side::Back, 9856), Err(SinkError::Io {path, ..}) if path == scratch.0.join("sheet-001-back.jpg"))
+        );
+        let front = scratch.0.join("sheet-001-front.jpg");
+        assert_eq!(fs::read(&front).ok()?, corrected());
+        assert_eq!(sink.written(), [front]);
+        Some(fs::read_dir(&scratch.0).ok()?.count())
+    })();
+    assert_eq!(result, Some(1));
+}
+
+#[test]
+fn image_failures_identify_the_broken_field_without_rust_type_names() {
+    let messages = [
+        JpegError::NotJpeg,
+        JpegError::NoFrameHeader,
+        JpegError::InvalidSegment { offset: 13 },
+    ]
+    .map(|error| SinkError::Image(error).to_string());
+    assert_eq!(
+        messages,
+        [
+            "the scanner sent data without a JPEG start marker.",
+            "the JPEG is missing its frame header.",
+            "the JPEG contains an invalid segment at byte offset 13.",
+        ]
+    );
+}
+
 #[test]
 fn bytes_that_are_not_an_image_leave_no_file() {
     assert_eq!(refused("refusal").ok(), Some((Some(JpegError::NotJpeg), 0)));
+}
+
+#[test]
+fn a_missing_end_marker_leaves_the_completed_front_intact() {
+    let outcome = (|| {
+        let scratch = Scratch::create("truncated").ok()?;
+        let mut sink = DirectorySink::new(scratch.0.clone());
+        sink.append(0, Side::Front, &IMAGE).ok()?;
+        sink.finish(0, Side::Front, 9856).ok()?;
+        let partial = IMAGE.strip_suffix(&[0xD9])?;
+        sink.append(0, Side::Back, partial).ok()?;
+        assert!(matches!(
+            sink.finish(0, Side::Back, 9856),
+            Err(SinkError::Image(JpegError::Truncated))
+        ));
+        let front = scratch.0.join("sheet-001-front.jpg");
+        assert_eq!(fs::read(&front).ok()?, corrected());
+        assert_eq!(sink.written(), [front]);
+        Some(fs::read_dir(&scratch.0).ok()?.count())
+    })();
+    assert_eq!(outcome, Some(1));
 }

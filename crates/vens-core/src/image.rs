@@ -15,8 +15,36 @@ pub struct Chunk<'reply> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum ChunkError {
     Truncated { expected: usize, actual: usize },
+    PageMismatch { expected: u8, actual: u8 },
+    SequenceMismatch { expected: u8, actual: u8 },
+}
+
+impl core::fmt::Display for ChunkError {
+    fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::PageMismatch { expected, actual } => {
+                write!(
+                    output,
+                    "expected image page ID {expected}, received {actual}."
+                )
+            }
+            Self::SequenceMismatch { expected, actual } => {
+                write!(
+                    output,
+                    "expected image sequence number {expected}, received {actual}."
+                )
+            }
+            Self::Truncated { expected, actual } => {
+                write!(
+                    output,
+                    "the image reply contained {actual} of {expected} prefix bytes."
+                )
+            }
+        }
+    }
 }
 
 impl<'reply> Chunk<'reply> {
@@ -46,6 +74,7 @@ pub struct PixelSize {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum PixelSizeError {
     UnexpectedLength { actual: usize },
 }

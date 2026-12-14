@@ -51,3 +51,30 @@ fn a_folder_that_cannot_be_created_fails_with_one_before_any_network_use() {
         Some((Some(1), String::new(), true))
     );
 }
+
+#[test]
+fn scan_help_explains_the_destination_and_trace_contents() {
+    let outcome = run(&["scan", "--help"]);
+    assert!(outcome.is_some_and(|(code, text, error)| {
+        code == Some(0)
+            && error.is_empty()
+            && text.contains("YYYYMMDD-HHMMSS")
+            && text.contains("sheet-001-front.jpg")
+            && text.contains("vens scan -- -scans")
+            && text.contains("--trace requires a new file")
+            && text.contains("image data and device identifiers")
+    }));
+}
+
+#[test]
+fn version_prints_the_package_version_without_a_scan() {
+    assert_eq!(
+        run(&["--version"]),
+        Some((
+            Some(0),
+            format!("vens {}\n", env!("CARGO_PKG_VERSION")),
+            String::new()
+        ))
+    );
+    assert!(vens_cli::report::usage().contains("vens --version"));
+}

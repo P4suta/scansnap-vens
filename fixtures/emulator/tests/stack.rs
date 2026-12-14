@@ -1,4 +1,4 @@
-//! The fixture holds one real duplex scan of a stack of three different sheets, recorded on the scanner and redacted.
+//! The fixture holds a redacted recording of a duplex scan of three different sheets.
 //! The session must replay it in feed order and write each side at the height that the scanner reported for it.
 
 use vens_core::{
@@ -56,6 +56,84 @@ fn the_session_replays_three_sheets_in_feed_order_at_their_recorded_heights() {
             .to_vec(),
             (true, true),
         ))
+    );
+}
+
+fn interrupted_stack(
+    recording: Option<Vec<Event>>,
+    tail: &[u8],
+) -> Option<vens_emulator::session::Outcome> {
+    let recording = recording?;
+    let run = replay_session(&recording, HOST_ADDRESS)?;
+    let recorded = recording
+        .iter()
+        .filter(|event| event.channel != Channel::Discovery);
+    assert_eq!(run.finished, (true, true));
+    assert!(run.order.iter().eq(recorded));
+    let sent = run
+        .order
+        .iter()
+        .filter(|event| event.direction == Direction::Sent)
+        .filter_map(|event| match event.channel {
+            Channel::Command => event.bytes.get(48).copied(),
+            Channel::Control => event.bytes.get(11).copied(),
+            Channel::Discovery => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(sent.ends_with(tail), "{sent:?}");
+    let saved = run
+        .images
+        .iter()
+        .map(|(sheet, side, image)| (*sheet, *side, image.get(6).copied()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        saved,
+        [
+            (0, Side::Front, Some(b'A')),
+            (0, Side::Back, Some(b'B')),
+            (1, Side::Front, Some(b'C')),
+        ]
+    );
+    Some(run.outcome)
+}
+
+#[test]
+fn a_repeated_front_requires_sense_before_ending_and_releasing() {
+    use vens_core::{image::ChunkError, job::JobError};
+    use vens_net::{
+        scan::ScanError,
+        session::{JobFailure, SessionError},
+    };
+
+    assert_eq!(
+        interrupted_stack(vens_emulator::repeated_front(), &[0x28, 3, 0xd6, 0x12]),
+        Some(Err(SessionError::Job(JobFailure::Scan {
+            failure: ScanError::Job(JobError::Chunk(ChunkError::PageMismatch {
+                expected: 3,
+                actual: 2,
+            })),
+            release: Ok(()),
+        })))
+    );
+}
+
+#[test]
+fn an_incomplete_back_ends_the_job_after_measurement_and_releases_the_scanner() {
+    use vens_core::jpeg::JpegError;
+    use vens_net::{
+        scan::ScanError,
+        session::{JobFailure, SessionError},
+    };
+
+    assert_eq!(
+        interrupted_stack(
+            vens_emulator::incomplete_back(),
+            &[0x28, 3, 0x28, 0xd6, 0x12]
+        ),
+        Some(Err(SessionError::Job(JobFailure::Scan {
+            failure: ScanError::Sink(JpegError::Truncated),
+            release: Ok(()),
+        })))
     );
 }
 

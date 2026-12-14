@@ -1,4 +1,4 @@
-//! Layouts follow sections 8.3 and 8.4 of the ix1300-wifi protocol document, both marked as verified on hardware.
+//! Layouts follow sections 8.3 and 8.4 of the `ix1300-wifi` protocol document, both marked as verified on hardware.
 //! Section 8.4 gives offsets and values, and section 4 gives the byte order.
 
 use vens_core::image::{Chunk, ChunkError, PixelSize, PixelSizeError};
@@ -85,4 +85,15 @@ fn a_pixel_size_reply_of_another_length_is_refused() {
             Some(PixelSizeError::UnexpectedLength { actual: length })
         );
     }
+}
+
+#[test]
+fn a_full_receive_buffer_cannot_be_mistaken_for_page_dimensions() {
+    let mut data = Vec::from([0, 0]);
+    data.extend(pixel_size());
+    data.resize(0x0030_0040, 0);
+    assert_eq!(
+        PixelSize::decode(&data),
+        Err(PixelSizeError::UnexpectedLength { actual: data.len() })
+    );
 }

@@ -1,4 +1,4 @@
-//! Drives the pure job over a scripted stream with the replies of section 8.1 of the ix1300-wifi protocol document.
+//! Drives the pure job over a scripted stream with the replies of section 8.1 of the `ix1300-wifi` protocol document.
 //! The keepalive cadence during a long job follows sections 5.1 and 5.3.
 
 use std::{
@@ -36,18 +36,33 @@ struct Closed;
 #[derive(Debug, PartialEq, Eq)]
 struct Full;
 
-struct Wire(VecDeque<u8>);
+struct Wire {
+    bytes: VecDeque<u8>,
+    commands: Vec<u8>,
+}
+
+impl Wire {
+    fn new(replies: &[Vec<u8>]) -> Self {
+        Self {
+            bytes: replies.iter().flatten().copied().collect(),
+            commands: Vec::new(),
+        }
+    }
+}
 
 impl Stream for Wire {
     type Error = Closed;
 
-    fn send(&mut self, _: &[u8]) -> Result<(), Closed> {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), Closed> {
+        if bytes.len() == 64 {
+            self.commands.push(*bytes.get(48).ok_or(Closed)?);
+        }
         Ok(())
     }
 
     fn receive(&mut self, buffer: &mut [u8]) -> Result<(), Closed> {
         for slot in buffer {
-            *slot = self.0.pop_front().ok_or(Closed)?;
+            *slot = self.bytes.pop_front().ok_or(Closed)?;
         }
         Ok(())
     }
@@ -177,7 +192,13 @@ fn frame(scsi_status: u32, data: &[u8]) -> Vec<u8> {
 
 fn sense([flags_and_key, code, qualifier]: [u8; 3]) -> Vec<u8> {
     let mut data = vec![0_u8; 18];
-    for (offset, value) in [(2, flags_and_key), (12, code), (13, qualifier)] {
+    for (offset, value) in [
+        (0, 0xf0),
+        (2, flags_and_key),
+        (7, 10),
+        (12, code),
+        (13, qualifier),
+    ] {
         if let Some(slot) = data.get_mut(offset) {
             *slot = value;
         }
@@ -214,7 +235,7 @@ fn drive(
     clock: &mut Virtual,
     keepalive: &mut impl Keepalive,
 ) -> Option<(Outcome, Vec<Page>)> {
-    let wire = Wire(replies.iter().flatten().copied().collect());
+    let wire = Wire::new(replies);
     let mut channel = CommandChannel::open(wire, HOST_MAC, HOST).ok()?;
     let mut pages = Pages {
         seen: Vec::new(),
@@ -326,6 +347,33 @@ fn one_sheet_reaches_the_sink_as_two_finished_sides() {
 }
 
 #[test]
+fn each_chunk_reaches_the_sink_with_its_sheet_number_and_side() {
+    let stored = scan(&stack(3), None).map(|(_, _, pages)| {
+        pages
+            .into_iter()
+            .filter_map(|event| match event {
+                Page::Append(sheet, side, _) => Some((sheet, side)),
+                Page::Finish(..) => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        stored.as_deref(),
+        Some(
+            [
+                (0, Side::Front),
+                (0, Side::Back),
+                (1, Side::Front),
+                (1, Side::Back),
+                (2, Side::Front),
+                (2, Side::Back),
+            ]
+            .as_slice()
+        )
+    );
+}
+
+#[test]
 fn a_job_failure_is_reported_after_the_job_ends() {
     let mut replies = setup();
     replies.extend([
@@ -343,6 +391,68 @@ fn a_job_failure_is_reported_after_the_job_ends() {
 }
 
 #[test]
+fn a_disconnect_during_a_rejected_read_preserves_the_prefix_error() {
+    use vens_core::image::ChunkError;
+
+    let mut replies = setup();
+    replies.extend([frame(GOOD, &[]), frame(CHECK, &[0, 1, 0xff])]);
+    for _ in 0..=1 {
+        assert_eq!(
+            scan(&replies, None).map(|(outcome, _, pages)| (outcome, pages)),
+            Some((
+                Err(ScanError::Job(JobError::Chunk(
+                    ChunkError::SequenceMismatch {
+                        expected: 0,
+                        actual: 1,
+                    }
+                ))),
+                Vec::new(),
+            ))
+        );
+        replies.push(frame(GOOD, &sense(END_OF_SIDE)));
+    }
+}
+
+#[test]
+fn a_disconnect_during_cleanup_preserves_the_scanner_diagnosis() {
+    for (code, condition) in [
+        (JAM, Condition::PaperJam),
+        ([3, 0x80, 7], Condition::DoubleFeed),
+    ] {
+        for checking_end in [false, true] {
+            let mut replies = setup();
+            replies.extend([
+                frame(GOOD, &[]),
+                frame(CHECK, &[]),
+                frame(GOOD, &sense(code)),
+            ]);
+            if checking_end {
+                replies.push(frame(CHECK, &[]));
+            }
+            assert_eq!(
+                scan(&replies, None).map(|(outcome, _, _)| outcome),
+                Some(Err(ScanError::Job(JobError::Condition(condition))))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_disconnect_ending_a_healthy_job_is_still_a_channel_failure() {
+    let mut replies = setup();
+    replies.extend([frame(CHECK, &[]), frame(GOOD, &sense(NO_PAPER))]);
+    for checking_end in [false, true] {
+        if checking_end {
+            replies.push(frame(CHECK, &[]));
+        }
+        assert_eq!(
+            scan(&replies, None).map(|(outcome, _, _)| outcome),
+            Some(Err(ScanError::Channel(ChannelError::Port(Closed))))
+        );
+    }
+}
+
+#[test]
 fn a_sink_failure_stops_the_scan_with_its_cause() {
     assert_eq!(
         scan(&one_sheet(), Some(1)).map(|(outcome, _, pages)| (outcome, pages.len())),
@@ -350,10 +460,129 @@ fn a_sink_failure_stops_the_scan_with_its_cause() {
     );
 }
 
+fn storage_failure(
+    replies: &[Vec<u8>],
+    sink: &mut impl PageSink<Error = Full>,
+) -> Option<(Outcome, Vec<u8>, Vec<Pause>)> {
+    let mut channel = CommandChannel::open(Wire::new(replies), HOST_MAC, HOST).ok()?;
+    let mut ticks = Ticks::default();
+    let mut clock = Virtual::stepping(100);
+    let result = run(&mut channel, &mut clock, &mut ticks, sink, &mut [0; 64]);
+    let commands = channel.into_stream().commands;
+    assert_eq!(ticks.0.len(), commands.len());
+    Some((result, commands, clock.pauses))
+}
+
+// Section 8.1 still requires sense if the destination refuses the last fragment.
+#[test]
+fn a_full_sink_never_skips_diagnosis_or_resumes_the_scan() {
+    for status in [CHECK, GOOD] {
+        let mut replies = setup();
+        replies.extend([frame(GOOD, &[]), frame(status, &[0, 0, 0xff])]);
+        let failed = replies.len();
+        let mut expected = [0xd8, 0xe9, 0xd4, 0xc2, 0xd5, 0xe0, 0x28].to_vec();
+        if status == CHECK {
+            replies.extend([frame(8, &[]), frame(GOOD, &sense(END_OF_SIDE))]);
+            expected.extend([3, 3]);
+        }
+        replies.extend([frame(CHECK, &[]), frame(GOOD, &sense(JAM))]);
+        expected.extend([0xd6, 3]);
+        for count in failed..=replies.len() {
+            let mut pages = Pages {
+                capacity: Some(0),
+                ..Pages::default()
+            };
+            let output = replies
+                .get(..count)
+                .and_then(|script| storage_failure(script, &mut pages));
+            let pauses = if status == CHECK && count > failed {
+                [Pause::Busy].to_vec()
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                output,
+                Some((
+                    Err(ScanError::Sink(Full)),
+                    expected.iter().take(count).copied().collect(),
+                    pauses
+                ))
+            );
+            assert_eq!(pages.seen, []);
+        }
+    }
+}
+
+#[test]
+fn a_failed_page_write_ends_the_job_before_reading_the_back() {
+    #[derive(Default)]
+    struct CannotPublish(Option<(u32, Side, u16)>);
+
+    impl PageSink for CannotPublish {
+        type Error = Full;
+
+        fn append(&mut self, _: u32, _: Side, _: &[u8]) -> Result<(), Full> {
+            Ok(())
+        }
+
+        fn finish(&mut self, sheet: u32, side: Side, height: u16) -> Result<(), Full> {
+            self.0 = Some((sheet, side, height));
+            Err(Full)
+        }
+    }
+
+    let mut replies = setup();
+    replies.extend([
+        frame(GOOD, &[]),
+        frame(CHECK, &[0, 0, 0xff]),
+        frame(GOOD, &sense(END_OF_SIDE)),
+        frame(GOOD, &pixel_size(1200)),
+    ]);
+    let mut expected = [0xd8, 0xe9, 0xd4, 0xc2, 0xd5, 0xe0, 0x28, 3, 0x28, 0xd6].to_vec();
+    let mut sink = CannotPublish::default();
+    assert_eq!(
+        storage_failure(&replies, &mut sink),
+        Some((Err(ScanError::Sink(Full)), expected.clone(), Vec::new()))
+    );
+    assert_eq!(sink.0.take(), Some((0, Side::Front, 1200)));
+    replies.extend([frame(8, &[]), frame(CHECK, &[]), frame(GOOD, &sense(JAM))]);
+    expected.extend([0xd6, 3]);
+    assert_eq!(
+        storage_failure(&replies, &mut sink),
+        Some((Err(ScanError::Sink(Full)), expected, [Pause::Busy].to_vec()))
+    );
+    assert_eq!(sink.0, Some((0, Side::Front, 1200)));
+}
+
 #[test]
 fn a_stream_failure_stops_the_scan_with_its_cause() {
     assert_eq!(
         scan(&setup(), None).map(|(outcome, _, _)| outcome),
         Some(Err(ScanError::Channel(ChannelError::Port(Closed))))
+    );
+}
+
+#[test]
+fn a_disconnect_inside_the_back_image_keeps_only_the_complete_front() {
+    let mut replies = setup();
+    let mut back = frame(CHECK, &[1, 0, 0xff, 0xd8]);
+    assert_eq!(back.pop(), Some(0xd8));
+    replies.extend([
+        frame(GOOD, &[]),
+        frame(CHECK, &[0, 0, 0xff, 0xd8]),
+        frame(GOOD, &sense(END_OF_SIDE)),
+        frame(GOOD, &pixel_size(9856)),
+        back,
+    ]);
+    assert_eq!(
+        scan(&replies, None).map(|(outcome, _, pages)| (outcome, pages)),
+        Some((
+            Err(ScanError::Channel(ChannelError::Port(Closed))),
+            [
+                Page::Append(0, Side::Front, [0xff, 0xd8].to_vec()),
+                Page::Finish(0, Side::Front, 9856),
+            ]
+            .to_vec()
+        ))
     );
 }

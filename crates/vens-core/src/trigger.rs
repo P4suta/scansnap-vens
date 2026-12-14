@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use core::num::NonZeroU8;
 
 use crate::wire::{field, keyed_field};
@@ -7,6 +10,8 @@ pub const PACKET_LENGTH: usize = 48;
 const KEY_OFFSET: usize = 4;
 const CODE_OFFSET: usize = 8;
 const SEQUENCE_OFFSET: usize = 16;
+const PRESS_CODE: u32 = 1;
+const POWER_OFF_CODE: u32 = 0x10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonEvent {
@@ -25,8 +30,8 @@ impl ButtonEvent {
         let [sequence] = field(packet, SEQUENCE_OFFSET)?;
         let sequence = NonZeroU8::new(sequence)?;
         match u32::from_be_bytes(code) {
-            1 => Some(Self::Press(sequence)),
-            0x10 => Some(Self::PowerOff),
+            PRESS_CODE => Some(Self::Press(sequence)),
+            POWER_OFF_CODE => Some(Self::PowerOff),
             _ => None,
         }
     }

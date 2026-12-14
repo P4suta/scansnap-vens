@@ -1,8 +1,11 @@
+#[cfg(kani)]
+mod proofs;
+
 use core::ops::RangeInclusive;
 
 use crate::{
     FrameError, HostId, Ipv4Address, MacAddress, Port,
-    wire::{INTERFACE_VERSION, KEY, keyed_field, put},
+    wire::{INTERFACE_VERSION, KEY, field, keyed_field, put},
 };
 
 const LENGTH: usize = 0;
@@ -33,7 +36,7 @@ const RELEASE_COMMAND: u32 = 0x12;
 const RELEASE_REPLY_LENGTH: usize = 16;
 
 const GREETING_LENGTH: usize = 16;
-const GREETING_STATUS: usize = 8;
+const GREETING_TRAILER: usize = 12;
 const GREETING_ACCEPTED: u32 = 0;
 
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -263,12 +266,28 @@ pub struct ReserveReply {
     result: i32,
 }
 
+fn reply_status(frame: &[u8], expected: usize) -> Result<[u8; 4], FrameError> {
+    let result = keyed_field(frame, expected, FRAME_KEY, RESULT)?;
+    let actual = frame.len();
+    let declared = field(frame, LENGTH)
+        .map(u32::from_be_bytes)
+        .ok_or(FrameError::Truncated { expected, actual })?;
+    if actual != expected || usize::try_from(declared) != Ok(expected) {
+        return Err(FrameError::InvalidLength {
+            expected,
+            declared,
+            actual,
+        });
+    }
+    Ok(result)
+}
+
 impl ReserveReply {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a reserve reply or carries another key.
+    /// Refuses a reserve reply whose key or length conflicts with the expected frame.
     pub fn decode(frame: &[u8]) -> Result<Self, FrameError> {
-        keyed_field(frame, RESERVE_REPLY_LENGTH, FRAME_KEY, RESULT).map(|result| Self {
+        reply_status(frame, RESERVE_REPLY_LENGTH).map(|result| Self {
             result: i32::from_be_bytes(result),
         })
     }
@@ -323,9 +342,9 @@ pub struct ReleaseReply {
 impl ReleaseReply {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a release reply or carries another key.
+    /// Refuses a release reply whose key or length conflicts with the expected frame.
     pub fn decode(frame: &[u8]) -> Result<Self, FrameError> {
-        keyed_field(frame, RELEASE_REPLY_LENGTH, FRAME_KEY, RESULT).map(|result| Self {
+        reply_status(frame, RELEASE_REPLY_LENGTH).map(|result| Self {
             result: i32::from_be_bytes(result),
         })
     }
@@ -348,20 +367,23 @@ pub struct Greeting;
 pub enum GreetingError {
     Frame(FrameError),
     Refused { status: u32 },
+    UnexpectedTrailer,
 }
 
 impl Greeting {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a greeting, carries another key, or reports a status other than zero.
+    /// Requires the 16-byte greeting in section 4, including the final four zero bytes.
     pub fn decode(frame: &[u8]) -> Result<Self, GreetingError> {
-        let status = keyed_field(frame, GREETING_LENGTH, FRAME_KEY, GREETING_STATUS)
+        let status = reply_status(frame, GREETING_LENGTH)
             .map(u32::from_be_bytes)
             .map_err(GreetingError::Frame)?;
-        if status == GREETING_ACCEPTED {
-            Ok(Self)
-        } else {
-            Err(GreetingError::Refused { status })
+        if status != GREETING_ACCEPTED {
+            return Err(GreetingError::Refused { status });
         }
+        if field(frame, GREETING_TRAILER) != Some([0; 4]) {
+            return Err(GreetingError::UnexpectedTrailer);
+        }
+        Ok(Self)
     }
 }

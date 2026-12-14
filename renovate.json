@@ -1,4 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>P4suta/renovate-config"]
+  "extends": ["github>P4suta/renovate-config"],
+  "packageRules": [
+    {
+      "description": "Keep the Dylint compiler ABI aligned with its upstream toolchain",
+      "matchManagers": ["rust-toolchain"],
+      "matchFileNames": ["verification/static-types/rust-toolchain.toml"],
+      "matchDepNames": ["rust"],
+      "enabled": false
+    }
+  ]
 }

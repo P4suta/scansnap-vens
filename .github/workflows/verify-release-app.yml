@@ -20,7 +20,7 @@ jobs:
     steps:
       - name: Fetch the release-plz App credentials
         id: credentials
-        uses: dopplerhq/secrets-fetch-action@451892f16195f9ac360e1a5bcbf0b5fd0e957534 # v2.0.0
+        uses: dopplerhq/secrets-fetch-action@b2b4eeeab4991d60546bcba16f46a189eda9e764 # v2.0.1
         with:
           doppler-token: ${{ secrets.DOPPLER_TOKEN }}
           inject-env-vars: false
@@ -34,7 +34,7 @@ jobs:
         run: test "$APP_INPUTS_VALID" = true
       - name: Mint a read-only token for the repository
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ steps.credentials.outputs.GITHUB_APP_CLIENT_ID }}
           private-key: ${{ steps.credentials.outputs.GITHUB_APP_PRIVATE_KEY }}

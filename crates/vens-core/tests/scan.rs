@@ -1,5 +1,5 @@
-//! Commands follow sections 8.1 to 8.4 of the ix1300-wifi protocol document, all marked as verified on hardware.
-//! The settings are the tested ones: 300 dpi, automatic color, both sides, top chute.
+//! Commands follow sections 8.1 to 8.4 of the `ix1300-wifi` protocol document, all marked as verified on hardware.
+//! The tests use 300 dpi, automatic color, both sides, and the top chute.
 
 use vens_core::{
     Ipv4Address, MacAddress,
@@ -171,6 +171,28 @@ fn a_pixel_size_read_names_the_side_and_the_page() {
             [].as_slice()
         )
     );
+}
+
+#[test]
+fn image_and_dimension_requests_preserve_the_page_when_the_identifier_wraps() {
+    let sheet = (0..127).fold(SheetIndex::FIRST, |sheet, _| sheet.next());
+    for (sheet, side, window, page) in [
+        (sheet, Side::Back, 0x80, 255),
+        (sheet.next(), Side::Front, 0, 0),
+    ] {
+        let image = Command::read_image(side, sheet, Sequence::FIRST)
+            .request(HOST_MAC, HOST)
+            .encode();
+        let size = Command::read_pixel_size(side, sheet)
+            .request(HOST_MAC, HOST)
+            .encode();
+        assert_eq!(image.get(36..40), Some([0, 0x30, 0, 0].as_slice()));
+        assert_eq!(size.get(36..40), Some([0, 0, 0, 32].as_slice()));
+        for frame in [image, size] {
+            assert_eq!(frame.get(53), Some(&window));
+            assert_eq!(frame.get(58), Some(&page));
+        }
+    }
 }
 
 #[test]
