@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "vens-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "vens-core",
  "vens-emulator",
@@ -251,11 +251,11 @@ dependencies = [
 
 [[package]]
 name = "vens-core"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "vens-daemon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "httparse",
  "mdns-sd",
@@ -279,14 +279,14 @@ dependencies = [
 
 [[package]]
 name = "vens-escl"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "roxmltree",
 ]
 
 [[package]]
 name = "vens-net"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "tempfile",
  "vens-core",
