@@ -328,8 +328,9 @@ fn a_failed_job_keeps_its_keepalive_failure_in_the_detail() {
 
 #[test]
 fn an_unfinished_second_back_stops_delivery_after_three_pages() {
+    let events = vens_emulator::incomplete_back();
     assert_eq!(
-        vens_emulator::incomplete_back().and_then(seen).as_deref(),
+        events.clone().and_then(seen).as_deref(),
         Some(
             [
                 Seen::Reserved,
@@ -340,6 +341,16 @@ fn an_unfinished_second_back_stops_delivery_after_three_pages() {
             ]
             .as_slice()
         )
+    );
+    assert_eq!(
+        events
+            .and_then(heights_and_detail)
+            .and_then(|(_, detail)| detail)
+            .map(|detail| (
+                detail.contains("Sink(Truncated)"),
+                detail.contains("release: Ok(())")
+            )),
+        Some((true, true))
     );
 }
 
