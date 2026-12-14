@@ -197,6 +197,49 @@ fn successful_tests(line: &str, passed: usize, ignored: usize) -> bool {
         && fraction.bytes().all(|digit| digit.is_ascii_digit())
 }
 
+fn completed_tests(log: &str) -> bool {
+    let mut lines = log.lines().filter(|line| !line.is_empty());
+    let mut tested = false;
+    while let Some(start) = lines.next() {
+        let Some(count) = start
+            .strip_prefix("running ")
+            .and_then(|text| text.split_once(' '))
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+        else {
+            return false;
+        };
+        let noun = if count == 1 { "test" } else { "tests" };
+        if start != format!("running {count} {noun}") {
+            return false;
+        }
+        let mut passed = 0_usize;
+        let mut ignored = 0_usize;
+        for _ in 0..count {
+            match lines.next() {
+                Some(line) if line.starts_with("test ") && line.ends_with(" ... ok") => {
+                    passed = passed.saturating_add(1);
+                    tested = true;
+                }
+                // The full gate runs the exhaustive test before mutation testing.
+                Some(line)
+                    if line
+                        .starts_with("test bridge::transfer::explore_transfers ... ignored, ") =>
+                {
+                    ignored = ignored.saturating_add(1);
+                }
+                _ => return false,
+            }
+        }
+        if !lines
+            .next()
+            .is_some_and(|line| successful_tests(line, passed, ignored))
+        {
+            return false;
+        }
+    }
+    tested
+}
+
 fn explored_transfers(log: &str) -> bool {
     let mut lines = log.lines().filter(|line| !line.is_empty());
     lines.next() == Some("running 1 test")
