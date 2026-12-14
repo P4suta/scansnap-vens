@@ -443,6 +443,33 @@ fn handoff_response(events: &[JobEvent]) -> Option<(Conflict, Vec<u8>, ScannerSt
 }
 
 #[test]
+fn a_missing_registration_on_a_held_reservation_still_requires_pairing() {
+    let result = (|| {
+        let recorded = events(ONE_SHEET);
+        let unregistered = changed(ONE_SHEET, STATUS_REPLY, HOST_ID, &[0xff; 8]);
+        let script = [
+            recorded.get(..=RESERVE_REPLY)?,
+            unregistered.get(4..=STATUS_REPLY)?,
+            recorded.get(99..=ONE_SHEET_RELEASE_REPLY)?,
+        ]
+        .concat();
+        let mut network = FixtureNetwork::new(script)?;
+        let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
+        let prepared = connected.prepare().ok()?;
+        let reserved = connected.reserve(prepared).ok()?;
+        let mut reports = Reports::default();
+        vens_daemon::job::run_reserved(reserved, &mut reports);
+        Some(reports.0)
+    })();
+    assert!(
+        matches!(result.as_deref(),
+        Some([JobEvent::Refused { refusal: Refusal::Unregistered, detail }])
+            if detail.contains("NotRegistered") && detail.contains("Ok(())")),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn a_jam_at_handoff_reaches_the_client_without_creating_a_job() {
     let now = AtomicU64::new(0);
     let events = checked_handoff(|| Manual(&now), 0, 0);

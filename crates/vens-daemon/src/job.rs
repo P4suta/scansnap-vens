@@ -189,6 +189,7 @@ where
         Err(failure) => {
             let reason = match &failure {
                 RecheckError::Expired => return refuse_expiring(scanner, report),
+                RecheckError::Status(error) => prepare_refusal(error),
                 RecheckError::CheckCondition(Condition::NoPaper) => Refusal::NoPaper,
                 RecheckError::CheckCondition(Condition::PaperJam) => {
                     Refusal::Feeder(FeederFault::Jam)
@@ -200,8 +201,7 @@ where
                     Refusal::Feeder(FeederFault::DoubleFeed)
                 }
                 failure if failure.is_busy() => Refusal::Busy,
-                RecheckError::Status(_)
-                | RecheckError::CheckCondition(_)
+                RecheckError::CheckCondition(_)
                 | RecheckError::SenseCommand(_)
                 | RecheckError::SenseRefused(_)
                 | RecheckError::InvalidSense(_) => Refusal::Unreachable,
