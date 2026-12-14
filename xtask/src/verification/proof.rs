@@ -259,6 +259,15 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::daemon(
+        "job::proofs::command_refusal",
+        &[
+            "checked status is unreachable before reservation",
+            "busy status gives service unavailable",
+            "busy low bits do not hide an unknown status",
+            "missing registration gives conflict",
+        ],
+    ),
+    Proof::daemon(
         "job::proofs::feeder_diagnosis",
         &[
             "jam blocks creation",

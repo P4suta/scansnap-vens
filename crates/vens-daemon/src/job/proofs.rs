@@ -1,7 +1,8 @@
 use super::{
-    Fault, FeederFault, JobError, RecheckError, Refusal, ScanError, recheck_refusal, scan_fault,
+    Fault, FeederFault, JobError, Refusal, ScanError, prepare_refusal, recheck_refusal, scan_fault,
 };
 use vens_core::{
+    command::{ReplyHeader, ScsiStatus},
     job::{FeederNotice, Sense},
     sense,
 };
@@ -10,6 +11,7 @@ use vens_escl::{
     settings::{Requested, accept},
     uuid::Uuid,
 };
+use vens_net::session::{PrepareError, RecheckError};
 
 fn refused(reason: Refusal) -> Response<u8> {
     let now = Moment::from_millis(0);
@@ -27,6 +29,79 @@ fn refused(reason: Refusal) -> Response<u8> {
         Effect::Reply { response, .. } => response,
         _ => panic!("the bridge must answer the job request"),
     }
+}
+
+#[kani::proof]
+#[kani::unwind(17)]
+fn command_refusal() {
+    let raw: u32 = kani::any();
+    kani::assume(raw != 0);
+    let mut frame = [0; 40];
+    frame[..4].copy_from_slice(&40_u32.to_be_bytes());
+    frame[4..8].copy_from_slice(b"VENS");
+    frame[12..16].copy_from_slice(&raw.to_be_bytes());
+    let Ok(header) = ReplyHeader::decode(&frame) else {
+        panic!("valid command reply rejected")
+    };
+    let status = match raw {
+        2 => ScsiStatus::CheckCondition,
+        8 => ScsiStatus::Busy,
+        _ => ScsiStatus::Unrecognized(raw),
+    };
+    assert_eq!(header.status(), status);
+
+    let expected = if raw == 8 {
+        Refusal::Busy
+    } else {
+        Refusal::Unreachable
+    };
+    let before = prepare_refusal(&PrepareError::<()>::StatusRefused(status));
+    kani::assert(
+        before == expected,
+        "Only the exact BUSY status may report scanner contention.",
+    );
+    let Some(held) = recheck_refusal(&RecheckError::<()>::Status(PrepareError::StatusRefused(
+        status,
+    ))) else {
+        panic!("a command status cannot represent expiry")
+    };
+    assert_eq!(held, expected);
+    let Some(diagnosis) = recheck_refusal(&RecheckError::<()>::SenseRefused(status)) else {
+        panic!("a diagnosis status cannot represent expiry")
+    };
+    assert_eq!(diagnosis, expected);
+
+    let missing_registration: bool = kani::any();
+    let reason = if missing_registration {
+        Refusal::Unregistered
+    } else {
+        before
+    };
+    let response = refused(reason);
+    let (expected_response, http) = match reason {
+        Refusal::Unregistered => (Response::Conflict(Conflict::Unregistered), 409),
+        Refusal::Busy => (Response::Unavailable(Unavailable::ScannerBusy), 503),
+        Refusal::Unreachable => (Response::Unavailable(Unavailable::ScannerUnreachable), 503),
+        _ => panic!("unexpected command refusal"),
+    };
+    assert_eq!(response, expected_response);
+    assert_eq!(crate::http::status(&response).0, http);
+    kani::cover!(
+        !missing_registration && raw == 2,
+        "checked status is unreachable before reservation"
+    );
+    kani::cover!(
+        !missing_registration && raw == 8,
+        "busy status gives service unavailable"
+    );
+    kani::cover!(
+        !missing_registration && raw == 0x0001_0008,
+        "busy low bits do not hide an unknown status"
+    );
+    kani::cover!(
+        missing_registration && raw == u32::MAX,
+        "missing registration gives conflict"
+    );
 }
 
 #[kani::proof]

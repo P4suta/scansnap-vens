@@ -118,6 +118,7 @@ The channel proof preserves the status decision and all diagnosis lengths throug
 An exhaustive typed proof preserves every condition, decoding error, and associated field from the decoder.
 The [daemon proof](../crates/vens-daemon/src/job/proofs.rs) varies every byte of a diagnosis through 64 bytes.
 It compares the reason for refusing the job, the bridge's response and HTTP status, and the fault on an already failed scan with the independent feeder rules.
+Another daemon proof preserves all 32 command-status bits and distinguishes exact `BUSY`, missing registration, and unreachable scanners through the HTTP response.
 The recovery rules determine when a diagnosis ends a scan.
 
 The session proof uses January 1, 2026.
