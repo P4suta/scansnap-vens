@@ -24,6 +24,52 @@ const END_OF_SIDE: Sense = Sense {
 };
 
 #[test]
+fn feeder_notices_require_current_sense_and_an_exact_vendor_code() {
+    use super::FeederNotice::{CheckCover, CheckOverlap, Empty, Jam, Unspecified};
+
+    let report = Sense {
+        flags: 0x43,
+        code: 0x80,
+        qualifier: 1,
+        ..END_OF_SIDE
+    };
+    for (qualifier, notice) in [
+        (1, Jam),
+        (2, CheckCover),
+        (3, Empty),
+        (7, CheckOverlap),
+        (0x13, Unspecified),
+        (0xff, Unspecified),
+    ] {
+        let sense = Sense {
+            qualifier,
+            ..report
+        };
+        assert_eq!(sense.feeder(), Some(notice));
+        for other in [
+            Sense {
+                length: 17,
+                ..sense
+            },
+            Sense {
+                response: 0x71,
+                ..sense
+            },
+            Sense {
+                flags: 0x40,
+                ..sense
+            },
+            Sense {
+                code: 0x81,
+                ..sense
+            },
+        ] {
+            assert_eq!(other.feeder(), Some(Unspecified));
+        }
+    }
+}
+
+#[test]
 fn the_real_length_excludes_padding_and_the_secondary_length() {
     use super::{Height, dimensions};
 

@@ -213,6 +213,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "bridge::transfer::lifecycle::drain_after_overflow",
         ),
         (
+            "feeder_partition",
+            "scan-specification",
+            "rules::proofs::feeder_partition",
+        ),
+        (
             "recovery_sheet",
             "vens-cli",
             "report::proofs::recovery_sheet",

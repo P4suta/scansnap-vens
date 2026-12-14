@@ -44,6 +44,7 @@ It checks that the host never asks for sense data about a failed sense request.
 The handoff proof requires one outcome for every reservation state, status word, and retry count during the paper check and its possible diagnosis.
 A handoff permits at most 202 command attempts, including a fresh retry allowance for the diagnosis.
 The bridge must refuse the job even when the diagnosis succeeds.
+The feeder proof varies every length and sense field to separate jams, empty feeders, cover warnings, possible overlaps, and all other outcomes.
 
 The selector proof covers every pattern of matches in tables of three, four, five, and nine rules, even when two rules give the same result.
 The settings proof requires a unique 32-byte pre-read payload and a unique 80-byte parameter payload under the [request rules](../crates/vens-core/src/job/specification/requests.rs).

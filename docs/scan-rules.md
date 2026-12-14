@@ -181,6 +181,8 @@ Two matching predicates fail even when both choose the same action.
 An independent bit count checks the selector for all combinations of matching predicates in each table size.
 The diagnosis proof checks when the reservation and command permit a sense request.
 It also checks that the image, end, and cleanup rules agree on when to request one.
+The feeder rules require a current, correctly sized sense reply with the exact key, code, and qualifier for each notice.
+The proof fixes the host's interpretation of the two unconfirmed qualifiers and leaves their firmware meanings open.
 Run `mise x -- just prove` to include the [driver comparison](../crates/vens-core/src/job/refinement.rs).
 The comparison checks the requested operation, stored data, retry state, and next side.
 A decreasing integer bounds the transitions within a side if each command, wait, and storage operation returns.

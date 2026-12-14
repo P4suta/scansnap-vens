@@ -255,6 +255,18 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::proofs::feeder_partition",
+        &[
+            "jam with residual",
+            "cover suggestion at minimum length",
+            "empty feeder at allocation limit",
+            "overlap suggestion with end flag",
+            "deferred jam ignored",
+            "truncated overlap ignored",
+            "unknown paper qualifier ignored",
+        ],
+    ),
+    Proof::specification(
         "rules::proofs::recovery_partition",
         &[
             "empty first front",

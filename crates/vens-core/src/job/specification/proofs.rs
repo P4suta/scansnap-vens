@@ -427,6 +427,71 @@ fn sense_partition() {
 
 #[kani::proof]
 #[kani::unwind(7)]
+fn feeder_partition() {
+    use super::specification::FeederNotice::{CheckCover, CheckOverlap, Empty, Jam, Unspecified};
+
+    let sense: Sense = kani::any();
+    let Some(notice) = sense.feeder() else {
+        panic!("feeder rules must be exhaustive and disjoint");
+    };
+    let current = sense.response & 127 == 112;
+    let length = (usize::from(sense.additional) + 8).min(18);
+    let valid = current && (6..=244).contains(&sense.additional) && sense.length == length;
+    let paper = valid && sense.flags % 16 == 3 && sense.code == 128;
+    kani::assert(
+        (notice == Jam) == (paper && sense.qualifier == 1),
+        "A jam requires and follows from a valid 3/80/01 report.",
+    );
+    kani::assert(
+        (notice == CheckCover) == (paper && sense.qualifier == 2),
+        "A cover warning requires and follows from a valid 3/80/02 report.",
+    );
+    kani::assert(
+        (notice == Empty) == (paper && sense.qualifier == 3),
+        "An empty feeder requires and follows from a valid 3/80/03 report.",
+    );
+    kani::assert(
+        (notice == CheckOverlap) == (paper && sense.qualifier == 7),
+        "An overlap warning requires and follows from a valid 3/80/07 report.",
+    );
+    kani::assert(
+        (notice == Unspecified) == (!paper || !matches!(sense.qualifier, 1..=3 | 7)),
+        "All remaining replies must leave the feeder diagnosis unspecified.",
+    );
+    kani::cover!(notice == Jam && sense.flags == 0x23, "jam with residual");
+    kani::cover!(
+        notice == CheckCover && sense.length == 14,
+        "cover suggestion at minimum length"
+    );
+    kani::cover!(
+        notice == Empty && sense.additional == 244,
+        "empty feeder at allocation limit"
+    );
+    kani::cover!(
+        notice == CheckOverlap && sense.flags == 0x43,
+        "overlap suggestion with end flag"
+    );
+    let vendor = sense.flags == 3 && sense.code == 128 && sense.additional == 10;
+    kani::cover!(
+        notice == Unspecified
+            && vendor
+            && sense.response == 0x71
+            && sense.length == 18
+            && sense.qualifier == 1,
+        "deferred jam ignored"
+    );
+    kani::cover!(
+        notice == Unspecified && vendor && current && sense.length == 17 && sense.qualifier == 7,
+        "truncated overlap ignored"
+    );
+    kani::cover!(
+        notice == Unspecified && paper && sense.qualifier == 255,
+        "unknown paper qualifier ignored"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
 fn recovery_partition() {
     let origin: Origin = kani::any();
     let finding: Finding = kani::any();

@@ -201,7 +201,7 @@ impl Inquiry {
 
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
-pub(super) struct Sense {
+pub struct Sense {
     pub length: usize,
     pub response: u8,
     pub additional: u8,
@@ -240,6 +240,39 @@ pub(super) fn diagnose(sense: Sense) -> [(bool, Finding); 5] {
         (valid && pending, Finding::Pending),
         (valid && !boundary && !empty && !pending, Finding::Fault),
     ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeederNotice {
+    Jam,
+    CheckCover,
+    Empty,
+    CheckOverlap,
+    Unspecified,
+}
+
+impl Sense {
+    // Section 8.7 confirms a jam and an empty feeder.
+    // The two suggestions are host policy for unconfirmed iX1300 qualifiers.
+    pub fn feeder(self) -> Option<FeederNotice> {
+        let finding = unique(diagnose(self)).ok()?;
+        let medium = finding == Finding::Fault && self.flags & 15 == 3 && self.code == 0x80;
+        let jam = medium && self.qualifier == 1;
+        let cover = medium && self.qualifier == 2;
+        let empty = finding == Finding::Empty;
+        let overlap = medium && self.qualifier == 7;
+        unique([
+            (jam, FeederNotice::Jam),
+            (cover, FeederNotice::CheckCover),
+            (empty, FeederNotice::Empty),
+            (overlap, FeederNotice::CheckOverlap),
+            (
+                !(jam || cover || empty || overlap),
+                FeederNotice::Unspecified,
+            ),
+        ])
+        .ok()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
