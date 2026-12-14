@@ -20,7 +20,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.ref_protected &&
       vars.RELEASE_PROPOSALS_ENABLED == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     environment: release-proposal
     env:
