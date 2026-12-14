@@ -848,41 +848,49 @@ fn an_unread_zero_page_fault_expires_at_the_retention_deadline() {
 }
 
 #[test]
-fn a_no_paper_hint_requires_a_written_response() {
-    let states = (|| {
+fn a_feeder_hint_requires_a_written_response_for_the_same_job() {
+    for (fault, adf) in [
+        (None, AdfState::Empty),
+        (Some(FeederFault::Jam), AdfState::Jam),
+        (Some(FeederFault::CoverOpen), AdfState::DoorOpen),
+        (Some(FeederFault::DoubleFeed), AdfState::MultipickDetected),
+    ] {
+        let refusal = fault.map_or(Refusal::NoPaper, Refusal::Feeder);
         let (starting, _) = Bridge4::new(UUID, SEED).handle(
             request(Request::CreateJob(duplex()), "client"),
             Moment::from_millis(1),
         );
-        let (refused, pending) =
-            starting.handle(Input::Refused(Refusal::NoPaper), Moment::from_millis(2));
-        let Effect::Observation {
-            id,
-            observation: Observation::NoPaper,
-            ..
-        } = pending.into_iter().next()?
-        else {
-            return None;
-        };
-        let after_write = |id, success| {
-            let (observed, _) = refused.clone().handle(
-                Input::ObservationWritten {
-                    id,
-                    observation: Observation::NoPaper,
-                    success,
-                },
-                Moment::from_millis(4),
+        let (refused, pending) = starting.handle(Input::Refused(refusal), Moment::from_millis(2));
+        assert_eq!(status_of(&refused, 3), IDLE);
+        let after = (|| {
+            let Effect::Observation {
+                id, observation, ..
+            } = pending.into_iter().next()?
+            else {
+                return None;
+            };
+            assert_eq!(
+                observation,
+                fault.map_or(Observation::NoPaper, Observation::Feeder)
             );
-            status_of(&observed, 5)
-        };
-        assert_eq!(after_write(id, false), IDLE);
-        assert_eq!(after_write(OTHER, true), IDLE);
-        Some((status_of(&refused, 3)?.adf, after_write(id, true)?.adf))
-    })();
-    assert_eq!(
-        states.map(|(before, after)| (before != AdfState::Empty, after)),
-        Some((true, AdfState::Empty))
-    );
+            let after_write = |id, success, at| {
+                let (observed, _) = refused.clone().handle(
+                    Input::ObservationWritten {
+                        id,
+                        observation,
+                        success,
+                    },
+                    Moment::from_millis(4),
+                );
+                status_of(&observed, at)
+            };
+            assert_eq!(after_write(id, false, 5), IDLE);
+            assert_eq!(after_write(OTHER, true, 5), IDLE);
+            assert_eq!(after_write(id, true, 10_004), IDLE);
+            Some(after_write(id, true, 10_003)?.adf)
+        })();
+        assert_eq!(after, Some(adf));
+    }
 }
 
 #[test]

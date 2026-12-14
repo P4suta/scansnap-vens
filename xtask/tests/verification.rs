@@ -223,6 +223,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "job::proofs::feeder_diagnosis",
         ),
         (
+            "feeder_refusal_hint",
+            "vens-escl",
+            "bridge::proofs::feeder_refusal_hint",
+        ),
+        (
             "recovery_sheet",
             "vens-cli",
             "report::proofs::recovery_sheet",

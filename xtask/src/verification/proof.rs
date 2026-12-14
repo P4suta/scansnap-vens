@@ -809,12 +809,18 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::bridge(
-        "bridge::proofs::empty_feeder_hint",
+        "bridge::proofs::feeder_refusal_hint",
         &[
             "stale empty feeder response",
             "unwritten empty feeder response",
             "visible empty feeder near clock ceiling",
             "empty feeder hint expires",
+            "jam starts at delayed write",
+            "last millisecond of cover warning",
+            "overlap warning at clock ceiling",
+            "stale feeder fault response",
+            "unwritten feeder fault response",
+            "feeder fault hint expires",
         ],
     ),
     Proof::network(

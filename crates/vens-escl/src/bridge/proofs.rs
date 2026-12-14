@@ -96,15 +96,25 @@ fn page_queue() {
 
 #[kani::proof]
 #[kani::unwind(17)]
-fn empty_feeder_hint() {
+fn feeder_refusal_hint() {
     use super::{
-        AdfState, Bridge, Effect, Input, Moment, Observation, Refusal, Request, Response, Uuid,
+        AdfState, Bridge, Effect, FeederFault, Input, Moment, Observation, Refusal, Request,
+        Response, Uuid,
     };
     use crate::settings::{Requested, accept};
 
+    let (fault, expected) = match kani::any::<u8>() {
+        0 => (None, AdfState::Empty),
+        1 => (Some(FeederFault::Jam), AdfState::Jam),
+        2 => (Some(FeederFault::CoverOpen), AdfState::DoorOpen),
+        _ => (Some(FeederFault::DoubleFeed), AdfState::MultipickDetected),
+    };
+    let refusal = fault.map_or(Refusal::NoPaper, Refusal::Feeder);
+    let issued: u64 = kani::any();
     let written: u64 = kani::any();
     let query: u64 = kani::any();
-    kani::assume(written <= query);
+    kani::assume(issued <= written && written <= query);
+    let start = Moment::from_millis(issued);
     let now = Moment::from_millis(written);
     let mut bridge = Bridge::<(), u8, 2>::new(Uuid::from_bytes([0; 16]), kani::any());
     bridge.jobs = kani::any();
@@ -112,19 +122,18 @@ fn empty_feeder_hint() {
         request: Request::CreateJob(accept(&Requested::default())),
         responder: (),
     };
-    let (starting, _) = bridge.handle(create.clone(), now);
-    let (idle, effects) = starting.handle(Input::Refused(Refusal::NoPaper), now);
-    let [
-        Some(Effect::Observation {
-            id,
-            observation: Observation::NoPaper,
-            ..
-        }),
-        None,
-    ] = effects.0
+    let (starting, _) = bridge.handle(create.clone(), start);
+    let (idle, effects) = starting.handle(Input::Refused(refusal), start);
+    let Effect::Observation {
+        id, observation, ..
+    } = effects.single()
     else {
-        panic!("missing empty feeder response");
+        panic!("missing feeder response");
     };
+    assert_eq!(
+        observation,
+        fault.map_or(Observation::NoPaper, Observation::Feeder)
+    );
     assert_eq!(idle.status(now).adf, AdfState::Loaded);
     let newer_job: bool = kani::any();
     let idle = if newer_job {
@@ -137,7 +146,7 @@ fn empty_feeder_hint() {
     let (idle, _) = idle.handle(
         Input::ObservationWritten {
             id,
-            observation: Observation::NoPaper,
+            observation,
             success,
         },
         now,
@@ -149,40 +158,57 @@ fn empty_feeder_hint() {
         },
         Moment::from_millis(query),
     );
-    let [
-        Some(Effect::Reply {
-            response: Response::Status(status),
-            ..
-        }),
-        None,
-    ] = effects.0
+    let Effect::Reply {
+        response: Response::Status(status),
+        ..
+    } = effects.single()
     else {
         panic!("missing feeder status");
     };
     let visible = success && !newer_job && query - written < 10_000;
     assert!(status.job.is_none());
-    assert_eq!(
-        status.adf,
-        if visible {
-            AdfState::Empty
-        } else {
-            AdfState::Loaded
-        }
+    kani::assert(
+        status.adf == if visible { expected } else { AdfState::Loaded },
+        "Only a successful write for the current job starts a ten-second feeder hint.",
     );
     kani::cover!(
-        success && newer_job && query == written,
+        fault.is_none() && success && newer_job && query == written,
         "stale empty feeder response"
     );
     kani::cover!(
-        !success && !newer_job && query == written,
+        fault.is_none() && !success && !newer_job && query == written,
         "unwritten empty feeder response"
     );
     kani::cover!(
-        visible && query == u64::MAX,
+        fault.is_none() && visible && query == u64::MAX,
         "visible empty feeder near clock ceiling"
     );
     kani::cover!(
-        success && !newer_job && query - written == 10_000,
+        fault.is_none() && success && !newer_job && query - written == 10_000,
         "empty feeder hint expires"
+    );
+    kani::cover!(
+        status.adf == AdfState::Jam && written - issued > 10_000,
+        "jam starts at delayed write"
+    );
+    kani::cover!(
+        status.adf == AdfState::DoorOpen && query - written == 9_999,
+        "last millisecond of cover warning"
+    );
+    kani::cover!(
+        status.adf == AdfState::MultipickDetected && query == u64::MAX,
+        "overlap warning at clock ceiling"
+    );
+    kani::cover!(
+        fault.is_some() && success && newer_job && query == written,
+        "stale feeder fault response"
+    );
+    kani::cover!(
+        fault.is_some() && !success && !newer_job && query == written,
+        "unwritten feeder fault response"
+    );
+    kani::cover!(
+        fault.is_some() && success && !newer_job && query - written == 10_000,
+        "feeder fault hint expires"
     );
 }
