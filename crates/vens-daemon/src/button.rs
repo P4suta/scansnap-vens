@@ -5,18 +5,20 @@ use std::{
     time::Duration,
 };
 
-use vens_core::{control::ReserveRefusal, trigger::RecentPresses};
+use vens_core::{control::ReserveRefusal, job::JobError, sense::Condition, trigger::RecentPresses};
 use vens_escl::bridge::Refusal;
 use vens_net::{
     control::ControlError,
     host::SystemNetwork,
+    network::Network,
     operation::{self, ReservedScanner, Trigger},
-    session::{JobFailure, PrepareError},
+    scan::ScanError,
+    session::JobFailure,
 };
 
 use crate::{
     capture::Pdf,
-    job::{CREATION_HEADROOM_MILLIS, JobEvent, Report, run_reserved},
+    job::{CREATION_HEADROOM_MILLIS, JobEvent, Report, prepare_refusal, run_reserved},
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -28,15 +30,9 @@ fn acquire(network: &mut SystemNetwork, target: Ipv4Addr) -> Result<Scanner, (Re
     let unavailable = |detail: String| (Refusal::Unreachable, detail);
     let mut connected =
         operation::open(network, target).map_err(|error| unavailable(format!("{error:?}")))?;
-    let prepared = connected.prepare().map_err(|error| {
-        let refusal = match error {
-            PrepareError::NotRegistered => Refusal::Unregistered,
-            PrepareError::Command(_) | PrepareError::StatusRefused(_) | PrepareError::Status(_) => {
-                Refusal::Unreachable
-            }
-        };
-        (refusal, format!("{error:?}"))
-    })?;
+    let prepared = connected
+        .prepare()
+        .map_err(|error| (prepare_refusal(&error), format!("{error:?}")))?;
     connected.reserve(prepared).map_err(|error| {
         let refusal = match error {
             ControlError::Reserve(ReserveRefusal::Occupied) => Refusal::Busy,
@@ -113,29 +109,73 @@ fn release(scanner: Scanner, log: &impl Fn(&str)) {
     }
 }
 
-fn save(scanner: Scanner, folder: &Path, log: &impl Fn(&str)) {
+/// Scans a reserved stack after a button press and logs the result of saving it.
+pub fn save<N: Network>(scanner: ReservedScanner<N>, folder: &Path, log: &impl Fn(&str))
+where
+    N::Error: std::fmt::Debug + std::fmt::Display,
+{
     log("Scan button pressed");
     let mut pdf = Pdf::default();
     let run = scanner.scan(&mut pdf);
     if let Some(error) = run.keepalive_failure {
         log(&format!("keepalive failed: {error}"));
     }
-    match run.outcome {
-        Ok(summary) if summary.sheets == 0 => return log("the scanner fed no sheet"),
-        Ok(_) => {}
-        Err(JobFailure::Release { failure, .. }) => {
+    let release_failed = |error: &ControlError<N::Error>| match error {
+        ControlError::Release(code) => {
             log(&format!(
-                "release after the button scan failed: {failure:?}"
+                "release after the button scan failed with result {code}."
             ));
         }
-        Err(error @ JobFailure::Scan { .. }) => {
-            return log(&format!("the button scan failed: {error:?}"));
+        ControlError::Port(error) => log(&format!("release after the button scan failed: {error}")),
+        ControlError::Frame(_) | ControlError::Greeting(_) | ControlError::Reserve(_) => {
+            log("release after the button scan failed because the reply was malformed.");
         }
+    };
+    let sheets = match &run.outcome {
+        Ok(summary) => summary.sheets,
+        Err(JobFailure::Release { failure, summary }) => {
+            release_failed(failure);
+            summary.sheets
+        }
+        Err(JobFailure::Scan { failure, release }) => {
+            match failure {
+                ScanError::Job(JobError::Chunk(error)) => {
+                    log(&format!("the button scan failed: {error}"));
+                }
+                ScanError::Sink(error) => {
+                    log(&format!("the button scan failed: {error}"));
+                }
+                ScanError::Job(JobError::Condition(Condition::PaperJam)) => {
+                    log("The scanner reported a paper jam (3/80/01).");
+                    log("Open the top of the feeder and gently remove the jammed paper.");
+                }
+                ScanError::Job(JobError::Condition(Condition::CoverOpen)) => {
+                    log(
+                        "The scanner reported condition 3/80/02.\nCheck that the top of the document feeder is closed.",
+                    );
+                }
+                ScanError::Job(JobError::Condition(Condition::DoubleFeed)) => {
+                    log(
+                        "The scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them.",
+                    );
+                }
+                ScanError::Channel(_) | ScanError::Job(_) => {
+                    log(&format!("the button scan failed: {failure:?}"));
+                }
+            }
+            if let Err(error) = release {
+                release_failed(error);
+            }
+            return log("No PDF was saved.\nRescan from the first sheet.");
+        }
+    };
+    if sheets == 0 {
+        return log("the scanner fed no sheet");
     }
     match pdf.publish(folder) {
         Ok(path) => log(&format!("saved {}", path.display())),
         Err(error) => log(&format!(
-            "the PDF couldn't be saved in {}: {error}",
+            "the PDF couldn't be saved in {}: {error}\nCheck the destination folder and available disk space.\nRescan from the first sheet.",
             folder.display()
         )),
     }

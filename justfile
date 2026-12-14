@@ -9,6 +9,18 @@ default:
 check:
     cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- check
 
+prove proof="":
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- prove {{ quote(proof) }}
+
+mutants file="":
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- mutants {{ quote(file) }}
+
+verify-local:
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- verify-local
+
+verify-candidate source_sha:
+    cargo run --locked --target-dir {{ quote(check_runner) }} -p xtask -- verify-candidate {{ quote(source_sha) }}
+
 fmt:
     cargo fmt --all
 

@@ -1,9 +1,20 @@
+#[cfg(kani)]
+mod proofs;
+
 pub(crate) const KEY: [u8; 4] = *b"VENS";
 pub(crate) const INTERFACE_VERSION: [u8; 2] = [0x00, 0x10];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameError {
-    Truncated { expected: usize, actual: usize },
+    Truncated {
+        expected: usize,
+        actual: usize,
+    },
+    InvalidLength {
+        expected: usize,
+        declared: u32,
+        actual: usize,
+    },
     ForeignKey,
 }
 

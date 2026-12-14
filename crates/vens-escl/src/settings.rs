@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 const FEEDER: &str = "Feeder";
 const COLOR: &str = "RGB24";
 const JPEG: &str = "image/jpeg";

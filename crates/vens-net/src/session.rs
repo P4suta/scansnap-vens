@@ -1,9 +1,17 @@
+#[cfg(kani)]
+mod handoff;
+#[cfg(kani)]
+mod proofs;
+#[cfg(kani)]
+mod registration;
+
 use vens_core::{
     HostId, Ipv4Address, MacAddress, Port,
     command::ScsiStatus,
     control::{LocalTime, Release, Reserve, ReserveMode, UtcOffset},
-    job::Summary,
+    job::{BUSY_RETRIES, Pause, Summary},
     scan::Command,
+    sense::{self, Condition, SenseError},
     status::{HardwareStatus, PaperPath, StatusError},
 };
 
@@ -24,7 +32,7 @@ pub struct Host {
     pub time: LocalTime,
 }
 
-/// The registered host identifier and paper position that a status read finds before a reserve.
+/// The registered host identifier and paper position from a successful status read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prepared {
     host_id: HostId,
@@ -49,6 +57,28 @@ pub enum PrepareError<P> {
     StatusRefused(ScsiStatus),
     Status(StatusError),
     NotRegistered,
+}
+
+/// A failed status check on a held reservation, including any diagnosis.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecheckError<P> {
+    Expired,
+    Status(PrepareError<P>),
+    CheckCondition(Condition),
+    SenseCommand(ChannelError<P>),
+    SenseRefused(ScsiStatus),
+    InvalidSense(SenseError),
+}
+
+impl<P> RecheckError<P> {
+    #[must_use]
+    pub const fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Status(PrepareError::StatusRefused(ScsiStatus::Busy))
+                | Self::SenseRefused(ScsiStatus::Busy)
+        )
+    }
 }
 
 /// The scanner held for this host until `scan` releases it.
@@ -81,7 +111,7 @@ pub enum SessionError<P, K> {
 ///
 /// # Errors
 ///
-/// Fails when the status read fails, is refused, or is malformed, or when no host is registered.
+/// Fails on a communication error, a refusal, a malformed status reply, or a missing host registration.
 pub fn prepare<S: Stream>(
     command: &mut CommandChannel<S>,
 ) -> Result<Prepared, PrepareError<S::Error>> {
@@ -124,6 +154,66 @@ pub fn reserve<T: Stream>(
     Ok(Reserved { mac: host.mac })
 }
 
+fn run_attempts<T>(
+    ready: &mut impl FnMut(Option<Pause>) -> bool,
+    mut send: impl FnMut() -> T,
+    busy: impl Fn(&T) -> bool,
+) -> Option<T> {
+    let mut retries = 0_u8;
+    loop {
+        if !ready((retries != 0).then_some(Pause::Busy)) {
+            return None;
+        }
+        let response = send();
+        if retries == BUSY_RETRIES || !busy(&response) {
+            return Some(response);
+        }
+        retries = retries.saturating_add(1);
+    }
+}
+
+fn retry_busy<P>(
+    ready: &mut impl FnMut(Option<Pause>) -> bool,
+    send: impl FnMut() -> Result<Prepared, RecheckError<P>>,
+) -> Result<Prepared, RecheckError<P>> {
+    run_attempts(ready, send, |reply| {
+        reply.as_ref().is_err_and(RecheckError::is_busy)
+    })
+    .unwrap_or(Err(RecheckError::Expired))
+}
+
+#[cfg_attr(kani, inline(always))]
+fn diagnosis_error<P>(decoded: Result<Condition, SenseError>) -> RecheckError<P> {
+    match decoded {
+        Ok(condition) => RecheckError::CheckCondition(condition),
+        Err(error) => RecheckError::InvalidSense(error),
+    }
+}
+
+// Section 7.3 permits diagnosis only while the host holds the reservation.
+pub(crate) fn recheck<S: Stream>(
+    _reservation: &Reserved,
+    command: &mut CommandChannel<S>,
+    mut ready: impl FnMut(Option<Pause>) -> bool,
+) -> Result<Prepared, RecheckError<S::Error>> {
+    match retry_busy(&mut ready, || {
+        prepare(command).map_err(RecheckError::Status)
+    }) {
+        Err(RecheckError::Status(PrepareError::StatusRefused(ScsiStatus::CheckCondition))) => {}
+        status => return status,
+    }
+    retry_busy(&mut ready, || {
+        let mut buffer = [0; STATUS_CAPACITY];
+        let reply = command
+            .execute(&Command::request_sense(), &mut buffer)
+            .map_err(RecheckError::SenseCommand)?;
+        if reply.status != ScsiStatus::Good {
+            return Err(RecheckError::SenseRefused(reply.status));
+        }
+        Err(diagnosis_error(sense::decode(reply.data)))
+    })
+}
+
 impl Reserved {
     /// Releases the scanner without starting a job.
     ///
@@ -159,6 +249,14 @@ impl Reserved {
         K: PageSink,
     {
         let scanned = run(command, clock, keepalive, sink, buffer);
+        self.release_after(control, scanned)
+    }
+
+    fn release_after<T: Stream, K>(
+        self,
+        control: &mut ControlChannel<T>,
+        scanned: Result<Summary, ScanError<T::Error, K>>,
+    ) -> Result<Summary, JobFailure<T::Error, K>> {
         let released = self.release(control);
         match (scanned, released) {
             (Ok(summary), Ok(())) => Ok(summary),
@@ -172,7 +270,7 @@ impl Reserved {
 ///
 /// # Errors
 ///
-/// Fails when the identifier can't be read, the reserve is refused, the job fails, or the release is refused.
+/// Fails if the host lookup, reservation, scan, or release fails.
 pub fn scan_once<S, T, A, C, K>(
     command: &mut CommandChannel<S>,
     control: &mut ControlChannel<T>,

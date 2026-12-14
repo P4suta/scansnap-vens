@@ -17,6 +17,7 @@ pub enum Invocation {
         trace: Option<PathBuf>,
     },
     Help,
+    Version,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,10 +57,26 @@ fn lossy(text: &OsString) -> String {
     text.to_string_lossy().into_owned()
 }
 
+fn option_value(
+    arguments: &mut impl Iterator<Item = OsString>,
+    option: &'static str,
+) -> Result<OsString, UsageError> {
+    arguments
+        .next()
+        .filter(|value| {
+            !value.is_empty()
+                && !value
+                    .to_str()
+                    .is_some_and(|text| text == "-h" || text.starts_with("--"))
+        })
+        .ok_or(UsageError::MissingValue(option))
+}
+
 /// Reads one invocation from the arguments that follow the program name.
 ///
 /// A search goes to the broadcast address unless `--address` names the scanner.
 /// A folder or a trace path may hold bytes that aren't text.
+/// A standalone `--` ends option processing before a folder name.
 ///
 /// # Errors
 ///
@@ -71,16 +88,18 @@ pub fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Invocation
         Some("status") => Subcommand::Status,
         Some("scan") => Subcommand::Scan,
         Some("help" | "--help" | "-h") => return Ok(Invocation::Help),
+        Some("--version") => return Ok(Invocation::Version),
         Some(_) | None => return Err(UsageError::UnknownSubcommand(lossy(&name))),
     };
     let mut target = Ipv4Addr::BROADCAST;
     let mut trace = None;
     let mut directory = None;
+    let mut options = true;
     while let Some(argument) = arguments.next() {
-        let text = argument.to_str().map(str::to_owned);
-        match text.as_deref() {
+        match argument.to_str().filter(|_| options) {
+            Some("--") => options = false,
             Some(ADDRESS) => {
-                let value = arguments.next().ok_or(UsageError::MissingValue(ADDRESS))?;
+                let value = option_value(&mut arguments, ADDRESS)?;
                 let address = value
                     .to_str()
                     .ok_or_else(|| UsageError::InvalidAddress(lossy(&value)))?;
@@ -89,7 +108,7 @@ pub fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Invocation
                     .map_err(|_| UsageError::InvalidAddress(address.to_owned()))?;
             }
             Some(TRACE) if subcommand == Subcommand::Scan => {
-                let path = arguments.next().ok_or(UsageError::MissingValue(TRACE))?;
+                let path = option_value(&mut arguments, TRACE)?;
                 trace = Some(PathBuf::from(path));
             }
             Some(TRACE) => {
@@ -103,6 +122,9 @@ pub fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Invocation
                 return Err(UsageError::UnknownOption(option.to_owned()));
             }
             Some(_) | None if subcommand == Subcommand::Scan && directory.is_none() => {
+                if argument.is_empty() {
+                    return Err(UsageError::MissingDirectory);
+                }
                 directory = Some(PathBuf::from(argument));
             }
             Some(_) | None => return Err(UsageError::Unexpected(lossy(&argument))),

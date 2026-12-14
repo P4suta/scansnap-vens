@@ -1,6 +1,10 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::{fmt::Debug, mem, net::Ipv4Addr};
 
 use vens_core::{
+    command::ScsiStatus,
     control::ReserveRefusal,
     job::JobError,
     jpeg::{self, JpegError},
@@ -8,19 +12,19 @@ use vens_core::{
     sense::Condition,
     status::PaperPath,
 };
-use vens_escl::bridge::{Ending, Fault, Refusal, Side};
+use vens_escl::bridge::{Ending, Fault, FeederFault, Refusal, Side};
 use vens_net::{
     control::ControlError,
     network::Network,
-    operation::{self, JobRun, ReservedScanner},
+    operation::{self, InterruptibleRecheckError, JobRun, ReservedScanner},
     scan::{PageSink, ScanError},
-    session::{JobFailure, PrepareError},
+    session::{JobFailure, PrepareError, RecheckError},
 };
 
 /// Gives the handoff enough time for a keepalive retry round.
 pub(crate) const CREATION_HEADROOM_MILLIS: u64 = 2_000;
 
-/// What the job thread tells the owner, in order: a refusal, or the reserve, each page, and the end.
+/// The job thread reports a refusal or sends the reservation, each page, and the outcome in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobEvent {
     Reserved,
@@ -41,7 +45,7 @@ pub enum JobEvent {
     },
 }
 
-/// Carries the events of the job thread to the owner.
+/// Delivers job events to the server.
 pub trait Report {
     fn report(&mut self, event: JobEvent);
 
@@ -70,7 +74,7 @@ impl<T: Report> PageSink for Pages<'_, T> {
 
     fn finish(&mut self, _: u32, side: scan::Side, height: u16) -> Result<(), JpegError> {
         let mut page = mem::take(&mut self.image);
-        jpeg::set_height(&mut page, height)?;
+        jpeg::finish_page(&mut page, height)?;
         let side = match side {
             scan::Side::Front => Side::Front,
             scan::Side::Back => Side::Back,
@@ -87,6 +91,28 @@ fn refuse<T: Report>(report: &mut T, refusal: Refusal, detail: &impl Debug) {
     });
 }
 
+const fn feeder_fault(condition: Condition) -> Option<FeederFault> {
+    match condition {
+        Condition::PaperJam => Some(FeederFault::Jam),
+        Condition::CoverOpen => Some(FeederFault::CoverOpen),
+        Condition::DoubleFeed => Some(FeederFault::DoubleFeed),
+        Condition::EndOfSide
+        | Condition::NoPaper
+        | Condition::NoDataYet
+        | Condition::InvalidField
+        | Condition::Unrecognized { .. } => None,
+    }
+}
+
+fn scan_fault<E, K>(failure: &ScanError<E, K>) -> Fault {
+    match failure {
+        ScanError::Job(JobError::Condition(condition)) => {
+            feeder_fault(*condition).map_or(Fault::Scanner, FeederFault::fault)
+        }
+        ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => Fault::Scanner,
+    }
+}
+
 fn ending<E: Debug>(run: JobRun<E, JpegError>) -> (Ending, Option<String>) {
     let (ending, failure) = match run.outcome {
         Ok(_) => (Ending::Completed, None),
@@ -95,11 +121,7 @@ fn ending<E: Debug>(run: JobRun<E, JpegError>) -> (Ending, Option<String>) {
             Some(format!("release failed: {failure:?}")),
         ),
         Err(JobFailure::Scan { failure, release }) => {
-            let fault = match failure {
-                ScanError::Job(JobError::Condition(Condition::PaperJam)) => Fault::Jam,
-                ScanError::Job(JobError::Condition(Condition::DoubleFeed)) => Fault::DoubleFeed,
-                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => Fault::Scanner,
-            };
+            let fault = scan_fault(&failure);
             (
                 Ending::Failed(fault),
                 Some(format!("{failure:?}; release: {release:?}")),
@@ -114,6 +136,16 @@ fn ending<E: Debug>(run: JobRun<E, JpegError>) -> (Ending, Option<String>) {
         (failure, keepalive) => failure.or(keepalive),
     };
     (ending, detail)
+}
+
+pub(crate) const fn prepare_refusal<E>(failure: &PrepareError<E>) -> Refusal {
+    match failure {
+        PrepareError::NotRegistered => Refusal::Unregistered,
+        PrepareError::StatusRefused(ScsiStatus::Busy) => Refusal::Busy,
+        PrepareError::Command(_) | PrepareError::Status(_) | PrepareError::StatusRefused(_) => {
+            Refusal::Unreachable
+        }
+    }
 }
 
 /// Runs one job on the scanner at `target`, which may be the broadcast address, and reports each step.
@@ -134,14 +166,7 @@ where
     };
     let prepared = match connected.prepare() {
         Ok(prepared) => prepared,
-        Err(PrepareError::NotRegistered) => {
-            return refuse(
-                report,
-                Refusal::Unregistered,
-                &PrepareError::<N::Error>::NotRegistered,
-            );
-        }
-        Err(failure) => return refuse(report, Refusal::Unreachable, &failure),
+        Err(failure) => return refuse(report, prepare_refusal(&failure), &failure),
     };
     match prepared.paper() {
         PaperPath::TopChute => {}
@@ -162,6 +187,22 @@ where
     scan_reserved(reserved, report);
 }
 
+// An expired reservation has a separate release report.
+fn recheck_refusal<E>(failure: &RecheckError<E>) -> Option<Refusal> {
+    Some(match failure {
+        RecheckError::Expired => return None,
+        RecheckError::Status(error) => prepare_refusal(error),
+        RecheckError::CheckCondition(Condition::NoPaper) => Refusal::NoPaper,
+        RecheckError::CheckCondition(condition) => {
+            feeder_fault(*condition).map_or(Refusal::Unreachable, Refusal::Feeder)
+        }
+        failure if failure.is_busy() => Refusal::Busy,
+        RecheckError::SenseCommand(_)
+        | RecheckError::SenseRefused(_)
+        | RecheckError::InvalidSense(_) => Refusal::Unreachable,
+    })
+}
+
 /// Runs an eSCL job on the scanner that the button worker holds.
 pub fn run_reserved<N, T>(mut scanner: ReservedScanner<N>, report: &mut T)
 where
@@ -175,15 +216,22 @@ where
     if !scanner.renew_for(CREATION_HEADROOM_MILLIS) {
         return refuse_expiring(scanner, report);
     }
-    match scanner.prepare().map(|prepared| prepared.paper()) {
+    match scanner
+        .prepare_while(|| report.client_waiting())
+        .map(|prepared| prepared.paper())
+    {
         Ok(PaperPath::TopChute) => scan_reserved(scanner, report),
         Ok(paper @ (PaperPath::FrontSlot | PaperPath::Absent)) => {
             let release = scanner.release();
             refuse(report, Refusal::NoPaper, &(paper, release));
         }
-        Err(failure) => {
+        Err(InterruptibleRecheckError::Cancelled) => abandon_reserved(scanner, report),
+        Err(InterruptibleRecheckError::Recheck(failure)) => {
+            let Some(reason) = recheck_refusal(&failure) else {
+                return refuse_expiring(scanner, report);
+            };
             let release = scanner.release();
-            refuse(report, Refusal::Unreachable, &(failure, release));
+            refuse(report, reason, &(failure, release));
         }
     }
 }
@@ -227,17 +275,16 @@ where
     if !reserved.renew_for(CREATION_HEADROOM_MILLIS) {
         return refuse_expiring(reserved, report);
     }
-    if !report.created(|| {
-        let _ = reserved.renew_for(0);
-    }) {
+    let mut live = true;
+    if !report.created(|| live = reserved.renew_for(0)) {
         return abandon_reserved(reserved, report);
     }
-    if !reserved.renew_for(0) {
+    if !live || !reserved.renew_for(0) {
         let release = reserved.release();
         return report.report(JobEvent::Finished {
             ending: Ending::Failed(Fault::Scanner),
             detail: Some(format!(
-                "reservation expired during job creation; release: {release:?}"
+                "the reservation expired during job creation.\nNo sheet was fed.\nStart a new scan.\nrelease: {release:?}"
             )),
         });
     }

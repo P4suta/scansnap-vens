@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::{
     fmt::Display,
     net::Ipv4Addr,
@@ -30,13 +33,21 @@ const USAGE: &str = "usage: vens <subcommand> [options]
   vens status [--address <ipv4>]
       show the identity, the paper path, and the registered host
   vens scan <folder> [--address <ipv4>] [--trace <file>]
-      scan the stack in the top chute into a new subfolder of the folder,
-      one image for each side
-  vens help
-      show this text
+      save both sides of each sheet in the top chute as separate JPEG files
+  vens help, -h, --help
+      show the command summary
+  vens --version
+      show the installed version
 
-Without --address, the search goes to the broadcast address.
-A trace file receives every frame with its identifiers and image bytes.
+Run vens discover to find the scanner's IPv4 address.
+Without --address, vens searches by broadcast.
+
+Each scan creates a YYYYMMDD-HHMMSS subfolder and lists the saved files.
+The first sheet produces sheet-001-front.jpg and sheet-001-back.jpg.
+Use vens scan -- -scans for a folder named -scans.
+
+--trace requires a new file and records image data and device identifiers.
+Keep the trace private.
 ";
 
 #[must_use]
@@ -135,13 +146,59 @@ pub fn paths(written: &[PathBuf]) -> String {
     lines
 }
 
-/// Tells the user where the images of a failed scan stay.
-#[must_use]
-pub fn saved_before_failure(folder: &Path) -> String {
-    format!(
-        "the images above stay in {}; scan the remaining sheets again",
-        folder.display()
-    )
+enum Recovery {
+    AllSaved,
+    CompareOriginals,
+    Reload(usize),
+    Resume(usize),
+}
+
+fn recovery<E, K>(outcome: &Result<Scanned, Failure<E, K>>, count: usize) -> Recovery {
+    if matches!(
+        outcome,
+        Err(Failure::Session(SessionError::Job(JobFailure::Scan {
+            failure: ScanError::Job(JobError::Condition(Condition::DoubleFeed)),
+            ..
+        })))
+    ) {
+        return Recovery::CompareOriginals;
+    }
+    let complete = count / 2;
+    let next = complete.saturating_add(1);
+    if !count.is_multiple_of(2) {
+        return Recovery::Reload(next);
+    }
+    let sheets = match outcome {
+        Ok(scanned) => scanned.sheets,
+        Err(Failure::Session(SessionError::Job(JobFailure::Release { summary, .. }))) => {
+            summary.sheets
+        }
+        Err(_) => return Recovery::Resume(next),
+    };
+    if usize::try_from(sheets) == Ok(complete) {
+        return Recovery::AllSaved;
+    }
+    Recovery::Resume(next)
+}
+
+pub(crate) fn saved_images<E, K>(
+    outcome: &Result<Scanned, Failure<E, K>>,
+    folder: &Path,
+    count: usize,
+) -> String {
+    let folder = folder.display();
+    match recovery(outcome, count) {
+        Recovery::CompareOriginals => format!(
+            "saved images are in {folder}.\nCompare the saved images with the originals.\nResume with the first missing or incomplete sheet."
+        ),
+        Recovery::AllSaved => format!("all {count} images are in {folder}.\nNo rescan is needed."),
+        Recovery::Reload(sheet) => format!(
+            "saved images are in {folder}.\nOnly the front of sheet {sheet} was saved.\nReload sheet {sheet} and any sheets that follow it."
+        ),
+        Recovery::Resume(sheet) => {
+            format!("saved images are in {folder}.\nIf sheets remain, resume with sheet {sheet}.")
+        }
+    }
 }
 
 #[must_use]
@@ -152,6 +209,7 @@ pub const fn no_sheet() -> &'static str {
 fn greeting(error: &GreetingError) -> String {
     match error {
         GreetingError::Frame(_) => "the greeting is malformed".to_owned(),
+        GreetingError::UnexpectedTrailer => "the scanner sent an unsupported greeting".to_owned(),
         GreetingError::Refused { status } => {
             format!("the scanner refused the connection with status {status}")
         }
@@ -233,13 +291,14 @@ fn condition(condition: Condition) -> String {
     match condition {
         Condition::EndOfSide => "the scanner ended a side early".to_owned(),
         Condition::PaperJam => {
-            "paper jam; open the scanner, remove the paper, and scan the remaining sheets again"
-                .to_owned()
+            "paper jam.\nOpen the scanner and remove the jammed paper.".to_owned()
         }
-        Condition::CoverOpen => "a scanner cover is open; close it and scan again".to_owned(),
+        Condition::CoverOpen => {
+            "the scanner reported condition 3/80/02.\nCheck that the top of the document feeder is closed.".to_owned()
+        }
         Condition::NoPaper => no_paper(),
         Condition::DoubleFeed => {
-            "the scanner fed two sheets at once; separate the remaining sheets and scan them again"
+            "the scanner reported condition 3/80/07.\nCheck for overlapping sheets.\nFan the sheets before reloading them."
                 .to_owned()
         }
         Condition::NoDataYet => "the scanner had no image data ready".to_owned(),
@@ -270,10 +329,13 @@ fn job(error: JobError) -> String {
         JobError::Condition(reported) => condition(reported),
         JobError::Status(_) => "a status reply is malformed".to_owned(),
         JobError::Sense(_) => "an error report is malformed".to_owned(),
-        JobError::Chunk(_) => "an image reply is malformed".to_owned(),
+        JobError::Chunk(error) => error.to_string(),
+        JobError::StorageFailed => "the destination couldn't save the image".to_owned(),
         JobError::PixelSize(_) => "a page size reply is malformed".to_owned(),
         JobError::HeightOutOfRange { lines } => {
-            format!("a page of {lines} lines exceeds the height that an image can hold")
+            format!(
+                "the scanner reported a page height of {lines} lines.\nSupported heights range from 1 to 65535 lines."
+            )
         }
         JobError::RetriesExhausted(Pause::Busy) => {
             "the scanner stayed busy; close and open its cover and scan again".to_owned()
@@ -324,6 +386,13 @@ fn session<E: Display, K: Display>(error: &SessionError<E, K>) -> String {
             scan(failure),
             control(error)
         ),
+        SessionError::Job(JobFailure::Release { summary, failure }) if summary.sheets == 0 => {
+            format!(
+                "{}.\nRelease also failed ({}).",
+                no_sheet(),
+                control(failure)
+            )
+        }
         SessionError::Job(JobFailure::Release { summary, failure }) => format!(
             "{} scanned, but {}",
             sheets(summary.sheets),

@@ -99,6 +99,12 @@ struct Reply {
 }
 
 impl Reply {
+    fn write_to(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        write_response(writer, &self.response)?;
+        self.written(true);
+        Ok(())
+    }
+
     fn completion(&mut self, success: bool) -> Option<(Sender<Event>, Event)> {
         match std::mem::replace(&mut self.acknowledge, Acknowledge::None) {
             Acknowledge::Page { id, events } => {
@@ -164,7 +170,7 @@ enum Event {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PendingWrite {
     Page(Uuid),
-    NoPaper(Uuid),
+    Feeder(Uuid),
 }
 
 #[derive(Default)]
@@ -179,9 +185,9 @@ impl PendingReplies {
             Acknowledge::Page { id, .. } => PendingWrite::Page(id),
             Acknowledge::Observation {
                 id,
-                observation: Observation::NoPaper,
+                observation: Observation::NoPaper | Observation::Feeder(_),
                 ..
-            } => PendingWrite::NoPaper(id),
+            } => PendingWrite::Feeder(id),
             Acknowledge::None
             | Acknowledge::Observation {
                 observation: Observation::Fault(_),
@@ -200,9 +206,9 @@ impl PendingReplies {
             } => PendingWrite::Page(id),
             Event::ObservationWritten {
                 id,
-                observation: Observation::NoPaper,
+                observation: Observation::NoPaper | Observation::Feeder(_),
                 ..
-            } => PendingWrite::NoPaper(id),
+            } => PendingWrite::Feeder(id),
             Event::Request { .. }
             | Event::Job(_)
             | Event::ObservationWritten {
@@ -222,7 +228,7 @@ impl PendingReplies {
             Request::Status => self
                 .writes
                 .iter()
-                .any(|write| matches!(write, PendingWrite::NoPaper(_))),
+                .any(|write| matches!(write, PendingWrite::Feeder(_))),
             Request::NextDocument(id) => self.writes.contains(&PendingWrite::Page(*id)),
             Request::Capabilities
             | Request::CreateJob(_)
@@ -455,10 +461,7 @@ fn answer(
             return;
         }
     };
-    let written = write_response(
-        &mut Deadline::new(&mut stream, config.write_timeout),
-        &reply.response,
-    );
+    let written = reply.write_to(&mut Deadline::new(&mut stream, config.write_timeout));
     if let Err(error) = written {
         return connection_line(events, format!("{peer} write failed: {error}"), slot);
     }
@@ -467,7 +470,6 @@ fn answer(
     {
         let _ = created.send(());
     }
-    reply.written(true);
 }
 
 fn accept<'scope>(
@@ -813,15 +815,43 @@ mod tests {
     use std::net::Shutdown;
 
     use super::{
-        Acknowledge, Duration, Event, Ipv4Addr, Log, Observation, PendingReplies, PendingWrite,
-        Reply, Request, Responder, Response, TcpListener, TcpStream, TryRecvError, Uuid, mpsc,
-        peer_waiting, respond,
+        Acknowledge, Duration, Event, Ipv4Addr, Log, Observation, PendingReplies, Reply, Request,
+        Responder, Response, TcpListener, TcpStream, TryRecvError, Uuid, mpsc, peer_waiting,
+        respond,
     };
 
     struct Ignore;
 
     impl Log for Ignore {
         fn record(&mut self, _: &str) {}
+    }
+
+    #[test]
+    fn a_partial_http_write_returns_the_entire_page_once() {
+        let id = Uuid::from_bytes([7; 16]);
+        let page = [0xff, 0xd8, 42, 0xff, 0xd9].to_vec();
+        let mut full = Vec::new();
+        assert!(super::write_response(&mut full, &Response::Page(page.clone())).is_ok());
+        for length in 0..=full.len() {
+            let (events, inbox) = mpsc::channel();
+            let mut reply = Reply {
+                response: Response::Page(page.clone()),
+                acknowledge: Acknowledge::Page { id, events },
+            };
+            let mut sent = vec![0; length];
+            let written = reply.write_to(&mut sent.as_mut_slice());
+            assert_eq!(written.is_ok(), length == full.len());
+            assert!(full.starts_with(&sent));
+            drop(reply);
+            let expected = (length < full.len()).then(|| page.clone());
+            assert!(
+                matches!(inbox.try_recv(),
+                    Ok(Event::Transfer { id: job, returned }) if job == id && returned == expected
+                ),
+                "write stopped at byte {length}"
+            );
+            assert!(matches!(inbox.try_recv(), Err(TryRecvError::Disconnected)));
+        }
     }
 
     #[test]
@@ -866,6 +896,21 @@ mod tests {
 
     #[test]
     fn dependent_requests_wait_for_writes_without_delaying_other_requests() {
+        use vens_escl::bridge::FeederFault;
+
+        for observation in [
+            Observation::NoPaper,
+            Observation::Feeder(FeederFault::Jam),
+            Observation::Feeder(FeederFault::CoverOpen),
+            Observation::Feeder(FeederFault::DoubleFeed),
+        ] {
+            for written in [false, true] {
+                check_reply_order(observation, written);
+            }
+        }
+    }
+
+    fn check_reply_order(observation: Observation, written: bool) {
         let id = Uuid::from_bytes([3; 16]);
         let (traffic, inbox) = mpsc::channel();
         let request = |request| Event::Request {
@@ -879,22 +924,52 @@ mod tests {
             slot: mpsc::channel().0,
         };
         let mut pending = PendingReplies::default();
-        pending
-            .writes
-            .extend([PendingWrite::Page(id), PendingWrite::NoPaper(id)]);
+        let (replies, receiver) = mpsc::channel();
+        let responder = Responder {
+            line: String::new(),
+            job: None,
+            reply: replies,
+            starter: None,
+        };
+        for reply in [
+            Reply {
+                response: Response::Page([7].to_vec()),
+                acknowledge: Acknowledge::Page {
+                    id,
+                    events: traffic.clone(),
+                },
+            },
+            Reply {
+                response: Response::Conflict(observation.conflict()),
+                acknowledge: Acknowledge::Observation {
+                    id,
+                    observation,
+                    events: traffic.clone(),
+                },
+            },
+        ] {
+            assert!(respond(&responder, reply, &mut pending, &mut Ignore).is_none());
+        }
         for event in [
             request(Request::NextDocument(id)),
             request(Request::Status),
             request(Request::Capabilities),
-            Event::Transfer { id, returned: None },
-            Event::ObservationWritten {
-                id,
-                observation: Observation::NoPaper,
-                success: false,
-            },
         ] {
             assert!(traffic.send(event).is_ok());
         }
+        assert!(
+            receiver
+                .try_recv()
+                .is_ok_and(|mut page| page.write_to(&mut Vec::new()).is_ok())
+        );
+        if written {
+            assert!(
+                receiver
+                    .try_recv()
+                    .is_ok_and(|mut reply| reply.write_to(&mut Vec::new()).is_ok())
+            );
+        }
+        drop(receiver);
         drop(traffic);
         assert!(matches!(
             pending.next(&inbox),
@@ -903,21 +978,19 @@ mod tests {
                 ..
             })
         ));
-        assert!(matches!(pending.next(&inbox), Some(Event::Transfer { .. })));
-        pending.finish(&Event::Transfer { id, returned: None });
+        let page = pending.next(&inbox).inspect(|event| pending.finish(event));
+        assert!(
+            matches!(page, Some(Event::Transfer { id: delivered, returned: None }) if delivered == id)
+        );
         assert!(
             matches!(pending.next(&inbox), Some(Event::Request {request: Request::NextDocument(next), ..}) if next == id)
         );
-        let result = Event::ObservationWritten {
-            id,
-            observation: Observation::NoPaper,
-            success: false,
-        };
+        let result = pending.next(&inbox).inspect(|event| pending.finish(event));
         assert!(matches!(
-            pending.next(&inbox),
-            Some(Event::ObservationWritten { .. })
+            result,
+            Some(Event::ObservationWritten { id: answered, observation: sent, success })
+                if answered == id && sent == observation && success == written
         ));
-        pending.finish(&result);
         assert!(matches!(
             pending.next(&inbox),
             Some(Event::Request {

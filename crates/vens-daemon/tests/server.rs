@@ -214,6 +214,124 @@ fn a_whole_duplex_job_runs_over_http() {
     );
 }
 
+// Sections 7.2 and 8.3 of the iX1300 protocol notes define the reply length and image prefix.
+// Split the fourth side between the two bytes of its `FF D9` end marker.
+fn split_back(final_sequence: u8) -> Option<(Vec<Event>, Vec<u8>)> {
+    let mut records = vens_emulator::marked_stack()?;
+    let back = records
+        .iter()
+        .position(|event| event.bytes.starts_with(&[3, 0, 0xff, 0xd8]))?;
+    let [read, header, image] = records.get(back.checked_sub(2)?..=back)? else {
+        return None;
+    };
+    let original = image.bytes.get(2..)?.to_vec();
+    if !original.ends_with(&[0xff, 0xd9]) {
+        return None;
+    }
+    let mut first = image.bytes.clone();
+    let end = first.pop()?;
+    let mut next = read.clone();
+    *next.bytes.get_mut(59)? = 1;
+    let fragment = |status: u32, bytes: Vec<u8>| {
+        let mut reply = header.clone();
+        let size = u32::try_from(reply.bytes.len().checked_add(bytes.len())?).ok()?;
+        reply
+            .bytes
+            .get_mut(..4)?
+            .copy_from_slice(&size.to_be_bytes());
+        reply
+            .bytes
+            .get_mut(12..16)?
+            .copy_from_slice(&status.to_be_bytes());
+        Some((
+            reply,
+            Event {
+                bytes,
+                ..image.clone()
+            },
+        ))
+    };
+    let (good, start) = fragment(0, first)?;
+    let (check, last) = fragment(2, [3, final_sequence, end].to_vec())?;
+    records.splice(
+        back.checked_sub(1)?..=back,
+        [good, start, next, check, last],
+    );
+    Some((records, original))
+}
+
+#[test]
+fn next_document_returns_requested_sides_in_feed_order() {
+    for (duplex, expected) in [(true, &b"ABCDEF"[..]), (false, b"ACE")] {
+        let outcome = (|| {
+            let (recording, fourth) = split_back(1)?;
+            let (port, _log) = start(Vec::from([recording]))?;
+            let settings = SETTINGS.replace(">true<", &format!(">{duplex}<"));
+            let created = post(port, "/eSCL/ScanJobs", &settings)?;
+            let next = format!("{}/NextDocument", created.field("location")?);
+            let mut tags = Vec::new();
+            for &tag in expected {
+                let page = get(port, &next)?;
+                assert_eq!(page.code, 200);
+                if tag == b'D' {
+                    assert_eq!(page.body, fourth);
+                }
+                tags.push(*page.body.get(6)?);
+            }
+            let end = get(port, &next)?;
+            let status = get(port, "/eSCL/ScannerStatus")?;
+            Some((
+                tags,
+                end.code,
+                status.says("<pwg:JobState>Completed</pwg:JobState>"),
+            ))
+        })();
+        assert_eq!(outcome, Some((expected.to_vec(), 404, true)));
+    }
+}
+
+#[test]
+fn a_page_mismatch_preserves_only_the_requested_sides_before_the_error() {
+    check_aborted_transfer(vens_emulator::repeated_front);
+}
+
+#[test]
+fn a_repeated_sequence_cannot_complete_the_fourth_side() {
+    check_aborted_transfer(|| split_back(0).map(|(records, _)| records));
+}
+
+#[test]
+fn an_incomplete_jpeg_preserves_only_the_requested_sides_before_the_error() {
+    check_aborted_transfer(vens_emulator::incomplete_back);
+}
+
+fn check_aborted_transfer(recording: impl Fn() -> Option<Vec<Event>>) {
+    for (duplex, expected) in [(true, &b"ABC"[..]), (false, b"AC")] {
+        let result = (|| {
+            let (port, _log) = start(Vec::from([recording()?]))?;
+            let settings = SETTINGS.replace(">true<", &format!(">{duplex}<"));
+            let created = post(port, "/eSCL/ScanJobs", &settings)?;
+            let next = format!("{}/NextDocument", created.field("location")?);
+            let mut tags = Vec::new();
+            for _ in expected {
+                let page = get(port, &next)?;
+                assert_eq!(page.code, 200);
+                assert_eq!(page.field("content-type"), Some("image/jpeg"));
+                assert!(frame_size(&page.body).is_ok());
+                tags.push(*page.body.get(6)?);
+            }
+            let end = get(port, &next)?;
+            let status = get(port, "/eSCL/ScannerStatus")?;
+            Some((
+                tags,
+                end.code,
+                status.says("<pwg:JobState>Aborted</pwg:JobState>"),
+            ))
+        })();
+        assert_eq!(result, Some((expected.to_vec(), 409, true)));
+    }
+}
+
 #[test]
 fn an_empty_chute_refuses_the_job_request_and_shows_in_the_status() {
     let checks = start([events(EMPTY_CHUTE)].to_vec()).and_then(|(port, _log)| {

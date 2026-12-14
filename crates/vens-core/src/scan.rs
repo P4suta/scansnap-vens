@@ -1,6 +1,10 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::{
     Ipv4Address, MacAddress,
     command::{Cdb, Request},
+    sense::ALLOCATION_LENGTH,
     wire::put,
 };
 
@@ -56,7 +60,6 @@ const AUTOMATIC_LENGTH: u32 = 0xA543;
 
 const HARDWARE_STATUS_LENGTH: u8 = 0x30;
 const START_JOB_LENGTH: u8 = 0x08;
-const SENSE_LENGTH: u8 = 0x12;
 const IMAGE_CHUNK: u32 = 0x0030_0000;
 const PIXEL_SIZE: u8 = 0x80;
 const PIXEL_SIZE_LENGTH: u8 = 0x20;
@@ -87,6 +90,7 @@ impl Side {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct SheetIndex(u8);
 
 impl SheetIndex {
@@ -97,7 +101,7 @@ impl SheetIndex {
         Self(self.0.wrapping_add(1))
     }
 
-    const fn page(self, side: Side) -> u8 {
+    pub(crate) const fn page(self, side: Side) -> u8 {
         self.0
             .wrapping_mul(SIDES_PER_SHEET)
             .wrapping_add(side.page_offset())
@@ -105,10 +109,20 @@ impl SheetIndex {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Sequence(u8);
+
+#[cfg(any(test, kani))]
+pub(crate) const fn counters(sheets: u32, sequence: u8) -> (SheetIndex, Sequence) {
+    (SheetIndex(sheets.to_le_bytes()[0]), Sequence(sequence))
+}
 
 impl Sequence {
     pub const FIRST: Self = Self(0);
+
+    pub(crate) const fn byte(self) -> u8 {
+        self.0
+    }
 
     #[must_use]
     pub fn next(self) -> Option<Self> {
@@ -263,7 +277,7 @@ impl Command {
                 low,
                 0,
                 sheet.page(side),
-                sequence.0,
+                sequence.byte(),
             ]),
             IMAGE_CHUNK,
         )
@@ -293,8 +307,8 @@ impl Command {
     #[must_use]
     pub fn request_sense() -> Self {
         Self::bare(
-            Cdb::Six([REQUEST_SENSE, 0, 0, 0, SENSE_LENGTH, 0]),
-            u32::from(SENSE_LENGTH),
+            Cdb::Six([REQUEST_SENSE, 0, 0, 0, ALLOCATION_LENGTH, 0]),
+            u32::from(ALLOCATION_LENGTH),
         )
     }
 
@@ -329,5 +343,24 @@ impl Command {
             Payload::Parameters(bytes) => bytes,
             Payload::StartJob(bytes) => bytes,
         }
+    }
+}
+
+#[test]
+fn proof_inputs_match_two_cycles_of_scanner_commands() {
+    let mut sheet = SheetIndex::FIRST;
+    for completed in 0..512 {
+        let mut sequence = Some(Sequence::FIRST);
+        for number in 0..=u8::MAX {
+            let (index, serial) = counters(completed, number);
+            assert_eq!(index, sheet);
+            for side in [Side::Front, Side::Back] {
+                let expected = sequence.map(|value| Command::read_image(side, sheet, value));
+                assert_eq!(Some(Command::read_image(side, index, serial)), expected);
+            }
+            sequence = sequence.and_then(Sequence::next);
+        }
+        assert_eq!(sequence, None);
+        sheet = sheet.next();
     }
 }

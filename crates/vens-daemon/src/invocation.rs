@@ -3,7 +3,8 @@ use std::{ffi::OsString, fmt, net::Ipv4Addr, path::PathBuf};
 use vens_escl::uuid::Uuid;
 
 pub const DEFAULT_PORT: u16 = 8090;
-/// Identifies a bridge started without `--uuid`; a second bridge on the same network needs its own.
+/// Identifies a bridge started without `--uuid`.
+/// Give each extra bridge on the same network a distinct identifier.
 pub const DEFAULT_UUID: Uuid = Uuid::from_bytes([
     0x9f, 0xf2, 0x39, 0x66, 0x94, 0xee, 0x48, 0xd8, 0x92, 0x84, 0x1e, 0x1e, 0x09, 0xff, 0x72, 0x71,
 ]);
@@ -22,7 +23,8 @@ options:
   --address <ipv4>   reach the scanner at this address instead of a broadcast search
   --uuid <uuid>      identify the bridge with this UUID (default 9ff23966-94ee-48d8-9284-1e1e09ff7271)
   --consume <folder> keep the scanner reserved and save a PDF when you press Scan
-  --help             show this help
+  --version          show the installed version
+  -h, --help         show this help
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +45,7 @@ pub enum Invocation {
         uuid: Uuid,
     },
     Help,
+    Version,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,13 +88,26 @@ enum Subcommand {
     AvahiService,
 }
 
+fn option_value(
+    words: &mut impl Iterator<Item = OsString>,
+    option: &'static str,
+) -> Result<OsString, UsageError> {
+    words
+        .next()
+        .filter(|word| {
+            !word.is_empty()
+                && !word
+                    .to_str()
+                    .is_some_and(|text| text == "-h" || text.starts_with("--"))
+        })
+        .ok_or(UsageError::MissingValue(option))
+}
+
 fn value(
     words: &mut impl Iterator<Item = OsString>,
     option: &'static str,
 ) -> Result<String, UsageError> {
-    words
-        .next()
-        .ok_or(UsageError::MissingValue(option))?
+    option_value(words, option)?
         .into_string()
         .map_err(|_| UsageError::NotUnicode)
 }
@@ -112,7 +128,8 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Invocation
     while let Some(word) = words.next() {
         let word = word.into_string().map_err(|_| UsageError::NotUnicode)?;
         match word.as_str() {
-            "--help" => return Ok(Invocation::Help),
+            "-h" | "--help" => return Ok(Invocation::Help),
+            "--version" => return Ok(Invocation::Version),
             "--port" => {
                 let text = value(&mut words, "--port")?;
                 port = text
@@ -142,13 +159,7 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Invocation
                 });
             }
             "--consume" => {
-                let folder = words
-                    .next()
-                    .filter(|folder| {
-                        !folder.is_empty()
-                            && !folder.to_str().is_some_and(|text| text.starts_with("--"))
-                    })
-                    .ok_or(UsageError::MissingValue("--consume"))?;
+                let folder = option_value(&mut words, "--consume")?;
                 consume = Some(PathBuf::from(folder));
             }
             AVAHI_SERVICE if first => subcommand = Subcommand::AvahiService,

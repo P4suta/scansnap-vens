@@ -56,7 +56,7 @@ impl PageSink for Images {
 
     fn finish(&mut self, sheet: u32, side: Side, height: u16) -> Result<(), JpegError> {
         let mut image = std::mem::take(&mut self.current);
-        jpeg::set_height(&mut image, height)?;
+        jpeg::finish_page(&mut image, height)?;
         self.finished.push((sheet, side, image));
         Ok(())
     }
@@ -69,7 +69,7 @@ pub struct Replayed {
     pub outcome: Outcome,
     pub pauses: Vec<Pause>,
     pub images: Vec<(u32, Side, Vec<u8>)>,
-    /// Tells whether the command and the control replays each consumed every recorded byte.
+    /// Returns whether both the command and control replays consumed every recorded byte.
     pub finished: (bool, bool),
     /// Lists the command and control events in the order that the session produced them.
     pub order: Vec<Event>,

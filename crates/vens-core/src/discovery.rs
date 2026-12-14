@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::{
     FrameError, HostId, Ipv4Address, MacAddress, Port,
     wire::{INTERFACE_VERSION, KEY, field, keyed_field, put},
@@ -24,6 +27,9 @@ const REPLY_DEVICE_NAME: usize = 40;
 const REPLY_PRODUCT_NAME: usize = 104;
 const REPLY_LAST_OWNER: usize = 124;
 const REPLY_SERIAL: usize = 132;
+const DEVICE_NAME_BYTES: usize = 64;
+const PRODUCT_NAME_BYTES: usize = 16;
+const SERIAL_BYTES: usize = 12;
 const INVALID_REPLY: [u8; 2] = [0xFF, 0xFF];
 const KEEPALIVE_REPLY_LENGTH: usize = 12;
 const KEEPALIVE_REPLY_MARKER_FIELD: usize = 4;
@@ -94,7 +100,7 @@ pub enum KeepaliveReplyError {
 impl KeepaliveReply {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a keepalive reply, carries another key, or lacks the keepalive marker.
+    /// Requires a 12-byte reply with the expected key and keepalive marker.
     pub fn decode(frame: &[u8]) -> Result<Self, KeepaliveReplyError> {
         let marker: [u8; 2] = keyed_field(
             frame,
@@ -103,7 +109,7 @@ impl KeepaliveReply {
             KEEPALIVE_REPLY_MARKER_FIELD,
         )
         .map_err(KeepaliveReplyError::Frame)?;
-        if marker == KEEPALIVE_REPLY_MARKER {
+        if frame.len() == KEEPALIVE_REPLY_LENGTH && marker == KEEPALIVE_REPLY_MARKER {
             Ok(Self)
         } else {
             Err(KeepaliveReplyError::NotAKeepaliveReply)
@@ -148,10 +154,10 @@ pub struct SearchReply {
     mac: MacAddress,
     password: Password,
     availability: Availability,
-    device_name: Text<64>,
-    product_name: Text<16>,
+    device_name: Text<DEVICE_NAME_BYTES>,
+    product_name: Text<PRODUCT_NAME_BYTES>,
     last_owner: HostId,
-    serial: Text<12>,
+    serial: Text<SERIAL_BYTES>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,7 +177,7 @@ fn port(value: [u8; 4]) -> Result<Port, SearchReplyError> {
 impl SearchReply {
     /// # Errors
     ///
-    /// Refuses a frame that is shorter than a search reply, carries another key, is marked invalid by the scanner, or names a port beyond sixteen bits.
+    /// Refuses an unexpected length, a foreign key, an invalid reply marker, or a port beyond sixteen bits.
     pub fn decode(frame: &[u8]) -> Result<Self, SearchReplyError> {
         let truncated = SearchReplyError::Frame(FrameError::Truncated {
             expected: REPLY_LENGTH,
@@ -179,7 +185,7 @@ impl SearchReply {
         });
         let validity: [u8; 2] = keyed_field(frame, REPLY_LENGTH, REPLY_KEY, REPLY_VALIDITY)
             .map_err(SearchReplyError::Frame)?;
-        if validity == INVALID_REPLY {
+        if frame.len() != REPLY_LENGTH || validity == INVALID_REPLY {
             return Err(SearchReplyError::NotAReply);
         }
         let password = match field(frame, REPLY_PASSWORD).map(u32::from_be_bytes) {
@@ -243,17 +249,17 @@ impl SearchReply {
     }
 
     #[must_use]
-    pub const fn device_name(&self) -> &Text<64> {
+    pub const fn device_name(&self) -> &Text<DEVICE_NAME_BYTES> {
         &self.device_name
     }
 
     #[must_use]
-    pub const fn product_name(&self) -> &Text<16> {
+    pub const fn product_name(&self) -> &Text<PRODUCT_NAME_BYTES> {
         &self.product_name
     }
 
     #[must_use]
-    pub const fn serial(&self) -> &Text<12> {
+    pub const fn serial(&self) -> &Text<SERIAL_BYTES> {
         &self.serial
     }
 }

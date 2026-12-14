@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::{
     FrameError, Ipv4Address, MacAddress,
     wire::{KEY, keyed_field, put},
@@ -139,7 +142,7 @@ fn header_field(frame: &[u8], offset: usize) -> Result<u32, ReplyHeaderError> {
 impl ReplyHeader {
     /// # Errors
     ///
-    /// Refuses a header that is truncated, carries another key, reports a refused frame, or declares a length below its own size.
+    /// Refuses a short header, a foreign key, a frame refusal, or a declared length below the header size.
     pub fn decode(frame: &[u8]) -> Result<Self, ReplyHeaderError> {
         let frame_status = header_field(frame, REPLY_FRAME_STATUS)?;
         if frame_status != FRAME_ACCEPTED {

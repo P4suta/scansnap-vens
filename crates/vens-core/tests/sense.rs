@@ -1,5 +1,6 @@
-//! The conditions follow section 8.7 of the ix1300-wifi protocol document.
-//! The byte positions are those of fixed-format sense data in the SCSI Primary Commands standard.
+//! The conditions follow section 8.7 of the `ix1300-wifi` protocol document.
+//! Section 5.3.5 of the `AirScap` iX500 notes supplies the cover and double feed hints.
+//! Neither hint has hardware confirmation on the iX1300.
 
 use vens_core::sense::{Condition, SenseError, decode};
 
@@ -8,7 +9,13 @@ const END_OF_MEDIUM: u8 = 0x40;
 
 fn sense(flags_and_key: u8, code: u8, qualifier: u8) -> [u8; LENGTH] {
     let mut data = [0_u8; LENGTH];
-    let fields = [(0, 0x70), (2, flags_and_key), (12, code), (13, qualifier)];
+    let fields = [
+        (0, 0x70),
+        (2, flags_and_key),
+        (7, 10),
+        (12, code),
+        (13, qualifier),
+    ];
     for (offset, value) in fields {
         if let Some(slot) = data.get_mut(offset) {
             *slot = value;
@@ -63,6 +70,66 @@ fn end_of_medium_with_an_error_key_reports_the_error() {
         decode(&sense(END_OF_MEDIUM | 3, 0x80, 0x01)),
         Ok(Condition::PaperJam)
     );
+}
+
+#[test]
+fn only_current_fixed_format_sense_can_end_the_stack() {
+    // `SPC-3` sections 4.5.1 and 4.5.3 distinguish the response format from the information validity bit.
+    for response in 0..=u8::MAX {
+        let mut reply = sense(3, 0x80, 3);
+        reply[0] = response;
+        if matches!(response, 0x70 | 0xF0) {
+            assert_eq!(decode(&reply), Ok(Condition::NoPaper));
+        } else {
+            assert_eq!(
+                decode(&reply),
+                Err(SenseError::UnsupportedResponse { byte: response })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_no_paper_qualifier_must_belong_to_the_declared_sense_data() {
+    // `SPC-3` sections 4.3.4.6 and 4.5.3 define the allocation limit and `ADDITIONAL SENSE LENGTH`.
+    for additional in 0..=u8::MAX {
+        let mut reply = sense(3, 0x80, 3);
+        reply[7] = additional;
+        let reply = [reply.as_slice(), &[0]].concat();
+        for length in 14..=19 {
+            let result = decode(reply.get(..length).unwrap_or_default());
+            let valid = matches!(
+                (additional, length),
+                (6, 14) | (7, 15) | (8, 16) | (9, 17) | (10..=244, 18)
+            );
+            if valid {
+                assert_eq!(result, Ok(Condition::NoPaper));
+            } else {
+                assert_eq!(
+                    result,
+                    Err(SenseError::InvalidLength {
+                        additional,
+                        actual: length
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn excess_bytes_cannot_turn_a_diagnosis_into_the_end_of_a_side() {
+    let mut reply = sense(END_OF_MEDIUM, 0, 0).to_vec();
+    for actual in [64, 256 + LENGTH, 65_536 + LENGTH, 0x0030_0040] {
+        reply.resize(actual, 0);
+        assert_eq!(
+            decode(&reply),
+            Err(SenseError::InvalidLength {
+                additional: 10,
+                actual,
+            })
+        );
+    }
 }
 
 #[test]

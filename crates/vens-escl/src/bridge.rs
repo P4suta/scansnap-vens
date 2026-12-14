@@ -1,3 +1,9 @@
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(any(kani, test))]
+mod transfer;
+
 use core::mem;
 
 use crate::{
@@ -14,7 +20,7 @@ pub const HINT_MILLIS: u64 = 10_000;
 /// How long a finished job with pending pages stays after its end or its last page request, whichever came later.
 pub const RETENTION_MILLIS: u64 = 60_000;
 
-/// A reading of the owner's monotonic clock.
+/// A reading of the server's monotonic clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Moment(u64);
 
@@ -24,8 +30,23 @@ impl Moment {
         Self(millis)
     }
 
-    const fn after(self, millis: u64) -> Self {
-        Self(self.0.saturating_add(millis))
+    const fn after(self, millis: u64) -> Deadline {
+        Deadline {
+            start: self,
+            millis,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Deadline {
+    start: Moment,
+    millis: u64,
+}
+
+impl Deadline {
+    const fn expired(self, now: Moment) -> bool {
+        now.0.saturating_sub(self.start.0) >= self.millis
     }
 }
 
@@ -35,20 +56,43 @@ pub enum Side {
     Back,
 }
 
-/// Why the job thread gave up before the reserve.
+/// Why the worker refused a job before sending a job location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     NoPaper,
+    Feeder(FeederFault),
     /// The scanner has no registered host, which one pairing with the vendor software fixes.
     Unregistered,
     Busy,
     Unreachable,
 }
 
+/// A feeder diagnosis before the job has an ID that the client can use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeederFault {
+    Jam,
+    CoverOpen,
+    /// The scanner reported a possible overlap.
+    DoubleFeed,
+}
+
+impl FeederFault {
+    #[must_use]
+    pub const fn fault(self) -> Fault {
+        match self {
+            Self::Jam => Fault::Jam,
+            Self::CoverOpen => Fault::CoverOpen,
+            Self::DoubleFeed => Fault::DoubleFeed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Jam,
-    /// The scanner detected two sheets fed at once.
+    /// The scanner reported a possible open feeder cover.
+    CoverOpen,
+    /// The scanner reported a possible double feed.
     DoubleFeed,
     Scanner,
     /// The page queue was full, so the bridge dropped a page.
@@ -109,6 +153,7 @@ pub enum Conflict {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Observation {
     NoPaper,
+    Feeder(FeederFault),
     Fault(Fault),
 }
 
@@ -117,6 +162,7 @@ impl Observation {
     pub const fn conflict(self) -> Conflict {
         match self {
             Self::NoPaper => Conflict::NoPaper,
+            Self::Feeder(reason) => Conflict::Failed(reason.fault()),
             Self::Fault(fault) => Conflict::Failed(fault),
         }
     }
@@ -139,7 +185,7 @@ pub enum Response<P> {
     Page(P),
     Deleted,
     NotFound,
-    /// The answer to another method names the method that the resource allows.
+    /// The response names the method that the resource supports.
     MethodNotAllowed(Method),
     BadRequest,
     Conflict(Conflict),
@@ -194,14 +240,18 @@ impl<R, P> Effects<R, P> {
         })
     }
 
+    const fn observe(responder: R, id: Uuid, observation: Observation) -> Self {
+        Self::one(Effect::Observation {
+            responder,
+            id,
+            observation,
+        })
+    }
+
     const fn end(responder: R, id: Uuid, ending: Ending) -> Self {
         match ending {
             Ending::Completed => Self::reply(responder, Response::NotFound),
-            Ending::Failed(fault) => Self::one(Effect::Observation {
-                responder,
-                id,
-                observation: Observation::Fault(fault),
-            }),
+            Ending::Failed(fault) => Self::observe(responder, id, Observation::Fault(fault)),
         }
     }
 }
@@ -297,13 +347,13 @@ struct Job<R, P, const N: usize> {
     transfer: Transfer<P>,
     delivered: u32,
     lost: u32,
-    fault_until: Option<Moment>,
+    fault_until: Option<Deadline>,
     fault_writes: u32,
     touched: Moment,
 }
 
 impl<R, P, const N: usize> Job<R, P, N> {
-    fn fault_deadline(&self) -> Moment {
+    fn fault_deadline(&self) -> Deadline {
         self.fault_until
             .unwrap_or_else(|| self.touched.after(RETENTION_MILLIS))
     }
@@ -336,7 +386,7 @@ impl<R, P, const N: usize> Job<R, P, N> {
 #[derive(Debug, Clone, Copy)]
 struct Hint {
     adf: AdfState,
-    until: Moment,
+    until: Deadline,
 }
 
 /// Waits between jobs with the feeder state that a refusal found, or runs one job.
@@ -356,15 +406,28 @@ pub struct Bridge<R, P, const N: usize> {
 }
 
 fn job_id(seed: [u8; 16], number: u32) -> Uuid {
+    const NUMBER_OFFSET: usize = 12;
+    const VERSION_OFFSET: usize = 6;
+    const VARIANT_OFFSET: usize = 8;
+    const VERSION_FOUR: u8 = 0x40;
+    const VERSION_MASK: u8 = 0x4F;
+    const RFC_VARIANT: u8 = 0x80;
+    const VARIANT_MASK: u8 = 0xBF;
+
     let mut bytes = seed;
-    for (slot, byte) in bytes.iter_mut().skip(12).zip(number.to_be_bytes()) {
+    for (slot, byte) in bytes
+        .iter_mut()
+        .skip(NUMBER_OFFSET)
+        .zip(number.to_be_bytes())
+    {
         *slot ^= byte;
     }
-    if let Some(version) = bytes.get_mut(6) {
-        *version = (*version & 0x0F) | 0x40;
+    // Each mask keeps the required prefix bit and the seed bits below the prefix.
+    if let Some(version) = bytes.get_mut(VERSION_OFFSET) {
+        *version = (*version | VERSION_FOUR) & VERSION_MASK;
     }
-    if let Some(variant) = bytes.get_mut(8) {
-        *variant = (*variant & 0x3F) | 0x80;
+    if let Some(variant) = bytes.get_mut(VARIANT_OFFSET) {
+        *variant = (*variant | RFC_VARIANT) & VARIANT_MASK;
     }
     Uuid::from_bytes(bytes)
 }
@@ -372,6 +435,7 @@ fn job_id(seed: [u8; 16], number: u32) -> Uuid {
 const fn feeder_after(fault: Fault) -> AdfState {
     match fault {
         Fault::Jam => AdfState::Jam,
+        Fault::CoverOpen => AdfState::DoorOpen,
         Fault::DoubleFeed => AdfState::MultipickDetected,
         Fault::Scanner | Fault::Lost => AdfState::Loaded,
     }
@@ -439,11 +503,11 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
 
     fn expire(mut self, now: Moment) -> Self {
         let expired = match &self.activity {
-            Activity::Idle(Some(hint)) => now >= hint.until,
+            Activity::Idle(Some(hint)) => hint.until.expired(now),
             Activity::Idle(None) => false,
             Activity::Busy(job) => match job.phase {
                 Phase::Finished(Ending::Failed(_)) if !job.has_pages() => {
-                    job.fault_writes == 0 && now >= job.fault_deadline()
+                    job.fault_writes == 0 && job.fault_deadline().expired(now)
                 }
                 Phase::Finished(_) => {
                     let stay = if matches!(job.transfer, Transfer::Writing) {
@@ -453,7 +517,7 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                     } else {
                         RETENTION_MILLIS
                     };
-                    now >= job.touched.after(stay)
+                    job.touched.after(stay).expired(now)
                 }
                 Phase::Starting(_) | Phase::Scanning { .. } | Phase::Canceled => false,
             },
@@ -518,7 +582,7 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                 AdfState::Empty,
                 info(JobState::Completed),
             ),
-            Phase::Finished(Ending::Failed(_)) if now >= job.fault_deadline() => {
+            Phase::Finished(Ending::Failed(_)) if job.fault_deadline().expired(now) => {
                 return idle_status(None);
             }
             Phase::Finished(Ending::Failed(fault)) => (
@@ -592,11 +656,13 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                     Refusal::NoPaper => {
                         return (
                             self,
-                            Effects::one(Effect::Observation {
-                                responder,
-                                id: job.id,
-                                observation: Observation::NoPaper,
-                            }),
+                            Effects::observe(responder, job.id, Observation::NoPaper),
+                        );
+                    }
+                    Refusal::Feeder(reason) => {
+                        return (
+                            self,
+                            Effects::observe(responder, job.id, Observation::Feeder(reason)),
                         );
                     }
                     Refusal::Unregistered => Response::Conflict(Conflict::Unregistered),
@@ -635,6 +701,12 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
         };
         let wanted = !(job.sides == Sides::Front && side == Side::Back);
         let effects = match job.phase {
+            // A client can't distinguish a later page from the missing page.
+            Phase::Scanning { .. } if wanted && job.lost != 0 => {
+                job.lost = job.lost.saturating_add(1);
+                self.keep(job);
+                Effects::none()
+            }
             Phase::Scanning {
                 waiter: Some(responder),
             } if wanted => {
@@ -650,10 +722,7 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                 if job.pages.push(page).is_err() {
                     job.lost = job.lost.saturating_add(1);
                 }
-                self.keep(Job {
-                    phase: Phase::Scanning { waiter: None },
-                    ..job
-                });
+                self.keep(job);
                 Effects::none()
             }
             phase @ (Phase::Starting(_)
@@ -691,13 +760,17 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
         now: Moment,
     ) -> Self {
         match observation {
-            Observation::NoPaper => {
+            Observation::NoPaper | Observation::Feeder(_) => {
                 if success
                     && matches!(self.activity, Activity::Idle(None))
                     && job_id(self.seed, self.jobs) == id
                 {
                     self.activity = Activity::Idle(Some(Hint {
-                        adf: AdfState::Empty,
+                        adf: if let Observation::Feeder(reason) = observation {
+                            feeder_after(reason.fault())
+                        } else {
+                            AdfState::Empty
+                        },
                         until: now.after(HINT_MILLIS),
                     }));
                 }
@@ -806,7 +879,9 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                 }
                 let effects = match page {
                     Some(page) => Effects::transfer(responder, id, page),
-                    None if matches!(ending, Ending::Failed(_)) && now >= job.fault_deadline() => {
+                    None if matches!(ending, Ending::Failed(_))
+                        && job.fault_deadline().expired(now) =>
+                    {
                         Effects::reply(responder, Response::NotFound)
                     }
                     None => {
@@ -816,10 +891,7 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                         Effects::end(responder, id, ending)
                     }
                 };
-                self.keep(Job {
-                    phase: Phase::Finished(ending),
-                    ..job
-                });
+                self.keep(job);
                 effects
             }
             phase @ (Phase::Starting(_) | Phase::Canceled) => {

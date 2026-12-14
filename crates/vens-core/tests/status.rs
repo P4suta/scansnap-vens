@@ -1,4 +1,4 @@
-//! The layout and the paper rules follow section 2.1 of the ix1300-wifi protocol document, marked as verified on hardware.
+//! The layout and the paper rules follow section 2.1 of the `ix1300-wifi` protocol document.
 
 use vens_core::{
     HostId,
@@ -70,6 +70,20 @@ fn an_identifier_of_all_ones_means_no_registered_host() {
         HardwareStatus::decode(&status(0, 0, [0xFF; 8])).map(|status| status.registered_host()),
         Ok(None)
     );
+}
+
+#[test]
+fn extra_bytes_cannot_supply_a_registered_host_or_select_a_paper_path() {
+    // Section 7.2 permits replies longer than the requested amount.
+    let body = status(0, 0x81, HOST_ID);
+    let mut extended = body.to_vec();
+    for byte in [0xff; 16] {
+        extended.push(byte);
+        assert_eq!(
+            HardwareStatus::decode(&extended),
+            HardwareStatus::decode(&body)
+        );
+    }
 }
 
 #[test]

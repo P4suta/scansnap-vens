@@ -1,5 +1,5 @@
 //! One scan session: read the registered host identifier, reserve with it, scan, and release.
-//! The order follows sections 2.1, 5.3, 5.4, and 7.3 of the ix1300-wifi protocol document.
+//! The order follows sections 2.1, 5.3, 5.4, and 7.3 of the `ix1300-wifi` protocol document.
 
 use std::collections::VecDeque;
 
@@ -116,7 +116,8 @@ fn frame(scsi_status: u32, data: &[u8]) -> Vec<u8> {
 }
 
 fn control_reply(length: usize, result: i32) -> Vec<u8> {
-    let mut reply = [[0; 4], *b"VENS", result.to_be_bytes()].concat();
+    let declared = u32::try_from(length).unwrap_or_default().to_be_bytes();
+    let mut reply = [declared, *b"VENS", result.to_be_bytes()].concat();
     reply.resize(length, 0);
     reply
 }
@@ -140,7 +141,13 @@ fn empty_chute_status() -> Vec<u8> {
 
 fn sense([flags_and_key, code, qualifier]: [u8; 3]) -> Vec<u8> {
     let mut data = vec![0_u8; 18];
-    for (offset, value) in [(2, flags_and_key), (12, code), (13, qualifier)] {
+    for (offset, value) in [
+        (0, 0xf0),
+        (2, flags_and_key),
+        (7, 10),
+        (12, code),
+        (13, qualifier),
+    ] {
         if let Some(slot) = data.get_mut(offset) {
             *slot = value;
         }
@@ -253,6 +260,46 @@ fn prepare_reads_the_registered_identifier_and_the_paper_position() {
     assert_eq!(
         prepared.map(|prepared| prepared.map(|prepared| (prepared.host_id(), prepared.paper()))),
         Some(Ok((HostId::new(HOST_ID), PaperPath::TopChute)))
+    );
+}
+
+// Section 7.3 says that a sense request before reservation closes the connection.
+#[test]
+fn a_checked_status_before_reservation_never_requests_sense() {
+    let replies = [greeting(), frame(CHECK, &status(HOST_ID))];
+    let result = CommandChannel::open(Wire::new(&replies), MAC, ADDRESS)
+        .ok()
+        .map(|mut command| {
+            let result = prepare(&mut command);
+            let sent = command.into_stream().outgoing;
+            (result, sent.len(), sent.get(48).copied())
+        });
+    assert_eq!(
+        result,
+        Some((
+            Err(PrepareError::StatusRefused(
+                vens_core::command::ScsiStatus::CheckCondition
+            )),
+            64,
+            Some(0xc2)
+        ))
+    );
+}
+
+#[test]
+fn prepare_preserves_the_full_status_even_when_the_low_bytes_match_check_condition() {
+    let unknown = 0x0001_0002;
+    let mut body = status(HOST_ID);
+    body.resize(64, 0);
+    let replies = [greeting(), frame(unknown, &body)];
+    let prepared = CommandChannel::open(Wire::new(&replies), MAC, ADDRESS)
+        .ok()
+        .map(|mut command| prepare(&mut command));
+    assert_eq!(
+        prepared,
+        Some(Err(PrepareError::StatusRefused(
+            vens_core::command::ScsiStatus::Unrecognized(unknown)
+        )))
     );
 }
 
@@ -428,6 +475,22 @@ fn a_refused_release_after_a_good_job_keeps_the_job_summary() {
                 failure: ControlError::Release(-1),
             })),
             2
+        ))
+    );
+}
+
+#[test]
+fn a_disconnected_command_and_a_refused_release_keep_both_errors() {
+    let control = [greeting(), control_reply(20, 0), control_reply(16, -4)];
+    let result = session(&job(&[]), &control);
+    assert_eq!(
+        result.map(|(outcome, _, count)| (outcome, count)),
+        Some((
+            Err(SessionError::Job(JobFailure::Scan {
+                failure: ScanError::Channel(vens_net::channel::ChannelError::Port(Closed)),
+                release: Err(ControlError::Release(-4)),
+            })),
+            0
         ))
     );
 }

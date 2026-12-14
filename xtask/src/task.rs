@@ -28,6 +28,7 @@ pub(crate) struct Step {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum UsageError {
     Missing,
+    MissingCommit,
     Unknown(String),
     MissingArgument(&'static str),
     Trailing(String),
@@ -82,8 +83,7 @@ const NATIVE: &[Step] = &[
     },
 ];
 
-const TASK_NAMES: &str =
-    "check, static-types, dependencies, or redact-capture <raw-trace> <fixture>";
+const TASK_NAMES: &str = "check, static-types, dependencies, prove [proof|package], mutants [file], verify-local, verify-candidate <source_sha>, or redact-capture <raw-trace> <fixture>";
 const LINT_FIXTURE_PACKAGE: &str = "lint-fixtures";
 
 macro_rules! lint_fixture {
@@ -259,6 +259,7 @@ impl fmt::Display for UsageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing => write!(formatter, "expected a task name: {TASK_NAMES}"),
+            Self::MissingCommit => formatter.write_str("expected the full source commit"),
             Self::Unknown(name) => {
                 write!(formatter, "unknown task: {name}; expected {TASK_NAMES}")
             }

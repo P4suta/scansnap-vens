@@ -183,3 +183,59 @@ fn a_subcommand_or_address_that_is_not_text_is_refused() {
         )
     );
 }
+
+#[test]
+fn missing_values_cannot_turn_flags_into_paths_or_addresses() {
+    assert_eq!(
+        [
+            parse(arguments(&[
+                "scan",
+                "out",
+                "--trace",
+                "--address",
+                "192.0.2.7"
+            ])),
+            parse(arguments(&["scan", "out", "--trace", "-h"])),
+            parse(arguments(&["scan", "out", "--trace", ""])),
+            parse(arguments(&["scan", "out", "--address", "--trace", "file"])),
+            parse(arguments(&["status", "--address", ""])),
+        ],
+        [
+            Err(UsageError::MissingValue("--trace")),
+            Err(UsageError::MissingValue("--trace")),
+            Err(UsageError::MissingValue("--trace")),
+            Err(UsageError::MissingValue("--address")),
+            Err(UsageError::MissingValue("--address")),
+        ]
+    );
+}
+
+#[test]
+fn an_empty_scan_folder_cannot_select_the_current_directory() {
+    assert_eq!(
+        parse(arguments(&["scan", ""])),
+        Err(UsageError::MissingDirectory)
+    );
+}
+
+#[test]
+fn the_option_terminator_accepts_folder_names_that_look_like_flags() {
+    assert_eq!(
+        parse(arguments(&[
+            "scan",
+            "--address",
+            "192.0.2.7",
+            "--",
+            "--help"
+        ])),
+        Ok(Invocation::Scan {
+            directory: PathBuf::from("--help"),
+            target: Ipv4Addr::new(192, 0, 2, 7),
+            trace: None,
+        })
+    );
+    assert_eq!(
+        parse(arguments(&["scan", "--", "out", "--trace"])),
+        Err(UsageError::Unexpected("--trace".to_owned()))
+    );
+}
