@@ -171,6 +171,16 @@ pub enum Handoff {
 }
 
 impl Inquiry {
+    #[cfg(kani)]
+    pub fn sent(self, header: &[u8], mac: [u8; 6], address: [u8; 4]) -> bool {
+        let host = station::Station { mac, address };
+        let operation = match self {
+            Self::Status => requests::Operation::Status,
+            Self::Sense => requests::Operation::Sense,
+        };
+        host.sent_command(header) && requests::decode(header, &[]) == Some(operation)
+    }
+
     // Sections 7.3 and 8.1 distinguish a reserved status check from a first contact.
     // Check the reservation before each send, including after each busy pause.
     // The two commands have separate retry limits under host policy.

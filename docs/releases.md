@@ -104,6 +104,10 @@ The reservation must carry the prepared host ID for every address, port, paper s
 The [handoff checks](../crates/vens-net/src/session/handoff.rs) run the retry loop for every busy streak and every point of expiry through 101 attempts.
 Each attempt checks the reservation before sending and each retry requires a busy pause.
 The final response can have any 32-bit status.
+The channel proof varies both status words and the validity of the reservation before each command.
+It checks each outgoing header with the rules for the recordings and stops at the first busy pause.
+The scanner reports a registered host and paper in the top chute.
+The length of the jam report varies from zero to 64 bytes.
 
 The session proof uses January 1, 2026.
 The job proof compares every supported timestamp with the [host profile](../crates/vens-core/src/job/specification/station.rs).

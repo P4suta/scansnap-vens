@@ -216,6 +216,22 @@ const PROOFS: &[Proof] = &[
             "diagnosis exhausted its retries",
         ],
     ),
+    Proof::network(
+        "session::handoff::reserved_status",
+        &[
+            "expired before a reserved status",
+            "expired after a checked status",
+            "first status retry needs a live reservation",
+            "first diagnosis retry needs a live reservation",
+            "paper available on a held reservation",
+            "checked status followed by a jam",
+            "truncated diagnosis on handoff",
+            "extra bytes after a diagnosis",
+            "failed diagnosis without recursion",
+            "unknown status on a held reservation",
+            "unknown diagnosis status preserves upper bits",
+        ],
+    ),
     Proof::specification(
         "rules::proofs::diagnosis_partition",
         &[

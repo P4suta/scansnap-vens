@@ -203,6 +203,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "session::handoff::recheck_retries",
         ),
         (
+            "reserved_status",
+            "vens-net",
+            "session::handoff::reserved_status",
+        ),
+        (
             "recovery_sheet",
             "vens-cli",
             "report::proofs::recovery_sheet",

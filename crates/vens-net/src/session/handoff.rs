@@ -1,11 +1,194 @@
+use core::cell::Cell;
+
+use super::{
+    CommandChannel, Condition, HostId, Ipv4Address, MacAddress, PaperPath, Pause, PrepareError,
+    Prepared, RecheckError, Reserved, ScsiStatus, SenseError, Stream,
+};
+use vens_core::job::{Handoff, Inquiry};
+
+struct Peer<'a> {
+    mac: MacAddress,
+    address: Ipv4Address,
+    allowed: &'a Cell<bool>,
+    status: u32,
+    sense: u32,
+    length: u8,
+    step: u8,
+}
+
+impl Stream for Peer<'_> {
+    type Error = ();
+
+    fn send(&mut self, bytes: &[u8]) -> Result<(), ()> {
+        assert!(self.allowed.replace(false));
+        let request = match self.step {
+            1 => Inquiry::Status,
+            4 => Inquiry::Sense,
+            _ => panic!("unexpected command on a held reservation"),
+        };
+        assert!(request.sent(bytes, self.mac.octets(), self.address.octets()));
+        self.step += 1;
+        Ok(())
+    }
+
+    fn receive(&mut self, bytes: &mut [u8]) -> Result<(), ()> {
+        match self.step {
+            0 | 2 | 5 => {
+                let (size, total, status) = match self.step {
+                    0 => (16, 16_u32, 0),
+                    2 => (40, 88, self.status),
+                    _ => (40, 40 + u32::from(self.length), self.sense),
+                };
+                assert_eq!(bytes.len(), size);
+                bytes[..4].copy_from_slice(&total.to_be_bytes());
+                bytes[4..8].copy_from_slice(b"VENS");
+                bytes[12..16].copy_from_slice(&status.to_be_bytes());
+            }
+            3 => {
+                assert_eq!(bytes.len(), 48);
+                bytes.copy_from_slice(&[0; 48]);
+            }
+            6 => {
+                let mut jam = [0; 64];
+                jam[0] = 0x70;
+                jam[2] = 3;
+                jam[7] = 10;
+                jam[12] = 0x80;
+                jam[13] = 1;
+                bytes.copy_from_slice(&jam[..usize::from(self.length)]);
+            }
+            _ => panic!("unexpected reply on a held reservation"),
+        }
+        self.step += 1;
+        Ok(())
+    }
+}
+
+// Stop on the first busy pause here.
+// The retry proof covers every point of expiry through both retry budgets.
+#[kani::proof]
+#[kani::unwind(12)]
+fn reserved_status() {
+    let status: u32 = kani::any();
+    let sense: u32 = kani::any();
+    let length: u8 = kani::any();
+    kani::assume(length <= 64);
+    let mac = MacAddress::new(kani::any());
+    let address = Ipv4Address::new(kani::any());
+    let allowed = Cell::new(false);
+    let peer = Peer {
+        mac,
+        address,
+        allowed: &allowed,
+        status,
+        sense,
+        length,
+        step: 0,
+    };
+    let Ok(mut channel) = CommandChannel::open(peer, mac, address) else {
+        panic!("command greeting refused")
+    };
+    let live: bool = kani::any();
+    let renewed: bool = kani::any();
+    let mut polls = 0_u8;
+    let mut paused = false;
+    let outcome = super::recheck(&Reserved { mac }, &mut channel, |pause| {
+        assert!(!allowed.get() && !paused);
+        polls += 1;
+        let send = match (polls, pause) {
+            (1, None) => live,
+            (2, None) => renewed,
+            (2 | 3, Some(Pause::Busy)) => {
+                paused = true;
+                false
+            }
+            _ => panic!("unexpected handoff poll"),
+        };
+        allowed.set(send);
+        send
+    });
+    let action = Inquiry::Status.decide(live, status, 0);
+    let asks = action == Some(Handoff::RequestSense);
+    let answered = asks && renewed;
+    let final_action = if asks {
+        Inquiry::Sense.decide(renewed, sense, 0)
+    } else {
+        action
+    };
+    assert!(!allowed.get());
+    assert_eq!(paused, final_action == Some(Handoff::Wait));
+    assert_eq!(polls, 1 + u8::from(asks) + u8::from(paused));
+    assert_eq!(
+        channel.into_stream().step,
+        1 + 3 * (u8::from(live) + u8::from(answered))
+    );
+    let expected = match final_action {
+        Some(Handoff::Expired | Handoff::Wait) => Err(RecheckError::Expired),
+        Some(Handoff::InspectStatus) => Ok(Prepared {
+            host_id: HostId::new([0; 8]),
+            paper: PaperPath::TopChute,
+        }),
+        Some(Handoff::Refuse) if !asks => Err(RecheckError::Status(PrepareError::StatusRefused(
+            ScsiStatus::Unrecognized(status),
+        ))),
+        Some(Handoff::Refuse) if sense == 2 => {
+            Err(RecheckError::SenseRefused(ScsiStatus::CheckCondition))
+        }
+        Some(Handoff::Refuse) if sense != 0 => {
+            Err(RecheckError::SenseRefused(ScsiStatus::Unrecognized(sense)))
+        }
+        Some(Handoff::Refuse) => Err(match usize::from(length) {
+            actual @ 0..14 => RecheckError::InvalidSense(SenseError::Truncated {
+                expected: 14,
+                actual,
+            }),
+            18 => RecheckError::CheckCondition(Condition::PaperJam),
+            actual => RecheckError::InvalidSense(SenseError::InvalidLength {
+                additional: 10,
+                actual,
+            }),
+        }),
+        _ => panic!("diagnosis must end the handoff"),
+    };
+    assert_eq!(outcome, expected);
+    kani::cover!(!live && status == 2, "expired before a reserved status");
+    kani::cover!(asks && !renewed, "expired after a checked status");
+    kani::cover!(
+        paused && !asks,
+        "first status retry needs a live reservation"
+    );
+    kani::cover!(
+        paused && asks,
+        "first diagnosis retry needs a live reservation"
+    );
+    kani::cover!(outcome.is_ok(), "paper available on a held reservation");
+    kani::cover!(
+        answered && sense == 0 && length == 18,
+        "checked status followed by a jam"
+    );
+    kani::cover!(
+        answered && sense == 0 && length == 13,
+        "truncated diagnosis on handoff"
+    );
+    kani::cover!(
+        answered && sense == 0 && length == 64,
+        "extra bytes after a diagnosis"
+    );
+    kani::cover!(answered && sense == 2, "failed diagnosis without recursion");
+    kani::cover!(
+        live && status == 0x10002,
+        "unknown status on a held reservation"
+    );
+    kani::cover!(
+        answered && sense == 0x10008,
+        "unknown diagnosis status preserves upper bits"
+    );
+}
+
 // Vary the busy streak and the point of expiry independently for both requests.
 #[kani::proof]
 #[kani::unwind(103)]
 fn recheck_retries() {
-    use super::Pause;
-    use core::cell::Cell;
-    use vens_core::job::{Handoff, Inquiry};
-
     let inquiry: Inquiry = kani::any();
     let busy: u8 = kani::any();
     let live_attempts: u8 = kani::any();
