@@ -3,6 +3,7 @@ use std::{fmt, io};
 use crate::{
     dependencies::{self, CacheError},
     fixture::{Expectation, Fixture, FixtureError, Observation, judge},
+    release::{self, PolicyError},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +15,7 @@ pub(crate) enum Task {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
+    ReleasePolicy,
     Run(&'static [Step]),
     Judge(&'static [Fixture]),
     Dependencies,
@@ -45,6 +47,7 @@ pub(crate) enum TaskError {
     Step(StepError),
     Fixture(FixtureError),
     Cache(CacheError),
+    Release(PolicyError),
 }
 
 pub(crate) trait Runner {
@@ -208,6 +211,7 @@ impl Task {
     const fn stages(self) -> &'static [Stage] {
         match self {
             Self::Check => &[
+                Stage::ReleasePolicy,
                 Stage::Run(NATIVE),
                 Stage::Judge(LINT_FIXTURES),
                 Stage::Judge(STATIC_TYPE_FIXTURES),
@@ -225,6 +229,7 @@ impl Task {
 
 pub(crate) fn execute(task: Task, runner: &mut impl Runner) -> Result<(), TaskError> {
     task.stages().iter().try_for_each(|stage| match *stage {
+        Stage::ReleasePolicy => release::check().map_err(TaskError::Release),
         Stage::Run(steps) => steps
             .iter()
             .try_for_each(|step| runner.run(*step).map_err(TaskError::Step)),
@@ -242,6 +247,7 @@ impl fmt::Display for TaskError {
             Self::Step(error) => error.fmt(formatter),
             Self::Fixture(error) => error.fmt(formatter),
             Self::Cache(error) => error.fmt(formatter),
+            Self::Release(error) => error.fmt(formatter),
         }
     }
 }
@@ -289,8 +295,8 @@ mod tests {
     use std::{fs, io, path::Path};
 
     use super::{
-        LINT_FIXTURES, Runner, STATIC_TYPE_FIXTURES, Step, StepError, Task, TaskError, UsageError,
-        execute,
+        LINT_FIXTURES, Runner, STATIC_TYPE_FIXTURES, Stage, Step, StepError, Task, TaskError,
+        UsageError, execute,
     };
     use crate::{
         dependencies,
@@ -409,6 +415,14 @@ mod tests {
             Task::parse(arguments(&["dependencies"])),
             Ok(Task::Dependencies)
         );
+    }
+
+    #[test]
+    fn check_starts_with_the_release_policy() {
+        assert!(matches!(
+            Task::Check.stages().first(),
+            Some(Stage::ReleasePolicy)
+        ));
     }
 
     #[test]
