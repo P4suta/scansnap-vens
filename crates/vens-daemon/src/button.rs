@@ -13,12 +13,12 @@ use vens_net::{
     network::Network,
     operation::{self, ReservedScanner, Trigger},
     scan::ScanError,
-    session::{JobFailure, PrepareError},
+    session::JobFailure,
 };
 
 use crate::{
     capture::Pdf,
-    job::{CREATION_HEADROOM_MILLIS, JobEvent, Report, run_reserved},
+    job::{CREATION_HEADROOM_MILLIS, JobEvent, Report, prepare_refusal, run_reserved},
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -30,15 +30,9 @@ fn acquire(network: &mut SystemNetwork, target: Ipv4Addr) -> Result<Scanner, (Re
     let unavailable = |detail: String| (Refusal::Unreachable, detail);
     let mut connected =
         operation::open(network, target).map_err(|error| unavailable(format!("{error:?}")))?;
-    let prepared = connected.prepare().map_err(|error| {
-        let refusal = match error {
-            PrepareError::NotRegistered => Refusal::Unregistered,
-            PrepareError::Command(_) | PrepareError::StatusRefused(_) | PrepareError::Status(_) => {
-                Refusal::Unreachable
-            }
-        };
-        (refusal, format!("{error:?}"))
-    })?;
+    let prepared = connected
+        .prepare()
+        .map_err(|error| (prepare_refusal(&error), format!("{error:?}")))?;
     connected.reserve(prepared).map_err(|error| {
         let refusal = match error {
             ControlError::Reserve(ReserveRefusal::Occupied) => Refusal::Busy,

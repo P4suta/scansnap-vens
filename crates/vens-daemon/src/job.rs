@@ -1,6 +1,7 @@
 use std::{fmt::Debug, mem, net::Ipv4Addr};
 
 use vens_core::{
+    command::ScsiStatus,
     control::ReserveRefusal,
     job::JobError,
     jpeg::{self, JpegError},
@@ -117,6 +118,16 @@ fn ending<E: Debug>(run: JobRun<E, JpegError>) -> (Ending, Option<String>) {
     (ending, detail)
 }
 
+pub(crate) const fn prepare_refusal<E>(failure: &PrepareError<E>) -> Refusal {
+    match failure {
+        PrepareError::NotRegistered => Refusal::Unregistered,
+        PrepareError::StatusRefused(ScsiStatus::Busy) => Refusal::Busy,
+        PrepareError::Command(_) | PrepareError::Status(_) | PrepareError::StatusRefused(_) => {
+            Refusal::Unreachable
+        }
+    }
+}
+
 /// Runs one job on the scanner at `target`, which may be the broadcast address, and reports each step.
 ///
 /// The job refuses an empty top chute before it reserves the scanner, and it reports a scanner held by another host as busy.
@@ -135,14 +146,7 @@ where
     };
     let prepared = match connected.prepare() {
         Ok(prepared) => prepared,
-        Err(PrepareError::NotRegistered) => {
-            return refuse(
-                report,
-                Refusal::Unregistered,
-                &PrepareError::<N::Error>::NotRegistered,
-            );
-        }
-        Err(failure) => return refuse(report, Refusal::Unreachable, &failure),
+        Err(failure) => return refuse(report, prepare_refusal(&failure), &failure),
     };
     match prepared.paper() {
         PaperPath::TopChute => {}

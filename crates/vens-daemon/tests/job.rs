@@ -194,6 +194,20 @@ fn an_empty_chute_is_refused_before_the_reserve() {
 }
 
 #[test]
+fn a_busy_status_before_reserve_reports_contention_without_a_diagnosis() {
+    for (status, expected) in [
+        (8_u32, Refusal::Busy),
+        (2, Refusal::Unreachable),
+        (0x10008, Refusal::Unreachable),
+    ] {
+        assert_eq!(
+            seen(changed(ONE_SHEET, 5, 12, &status.to_be_bytes())),
+            Some([Seen::Refused(expected)].to_vec())
+        );
+    }
+}
+
+#[test]
 fn a_scanner_held_by_another_host_is_busy() {
     assert_eq!(
         seen(changed(
