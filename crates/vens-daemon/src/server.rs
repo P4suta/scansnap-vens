@@ -896,6 +896,21 @@ mod tests {
 
     #[test]
     fn dependent_requests_wait_for_writes_without_delaying_other_requests() {
+        use vens_escl::bridge::FeederFault;
+
+        for observation in [
+            Observation::NoPaper,
+            Observation::Feeder(FeederFault::Jam),
+            Observation::Feeder(FeederFault::CoverOpen),
+            Observation::Feeder(FeederFault::DoubleFeed),
+        ] {
+            for written in [false, true] {
+                check_reply_order(observation, written);
+            }
+        }
+    }
+
+    fn check_reply_order(observation: Observation, written: bool) {
         let id = Uuid::from_bytes([3; 16]);
         let (traffic, inbox) = mpsc::channel();
         let request = |request| Event::Request {
@@ -925,10 +940,10 @@ mod tests {
                 },
             },
             Reply {
-                response: Response::Conflict(Observation::NoPaper.conflict()),
+                response: Response::Conflict(observation.conflict()),
                 acknowledge: Acknowledge::Observation {
                     id,
-                    observation: Observation::NoPaper,
+                    observation,
                     events: traffic.clone(),
                 },
             },
@@ -947,6 +962,13 @@ mod tests {
                 .try_recv()
                 .is_ok_and(|mut page| page.write_to(&mut Vec::new()).is_ok())
         );
+        if written {
+            assert!(
+                receiver
+                    .try_recv()
+                    .is_ok_and(|mut reply| reply.write_to(&mut Vec::new()).is_ok())
+            );
+        }
         drop(receiver);
         drop(traffic);
         assert!(matches!(
@@ -956,21 +978,19 @@ mod tests {
                 ..
             })
         ));
-        assert!(matches!(pending.next(&inbox), Some(Event::Transfer { .. })));
-        pending.finish(&Event::Transfer { id, returned: None });
+        let page = pending.next(&inbox).inspect(|event| pending.finish(event));
+        assert!(
+            matches!(page, Some(Event::Transfer { id: delivered, returned: None }) if delivered == id)
+        );
         assert!(
             matches!(pending.next(&inbox), Some(Event::Request {request: Request::NextDocument(next), ..}) if next == id)
         );
-        let result = Event::ObservationWritten {
-            id,
-            observation: Observation::NoPaper,
-            success: false,
-        };
+        let result = pending.next(&inbox).inspect(|event| pending.finish(event));
         assert!(matches!(
-            pending.next(&inbox),
-            Some(Event::ObservationWritten { .. })
+            result,
+            Some(Event::ObservationWritten { id: answered, observation: sent, success })
+                if answered == id && sent == observation && success == written
         ));
-        pending.finish(&result);
         assert!(matches!(
             pending.next(&inbox),
             Some(Event::Request {
