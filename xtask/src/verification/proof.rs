@@ -722,7 +722,7 @@ const PROOFS: &[Proof] = &[
             "last valid millisecond",
             "late poll cannot renew",
             "late confirmation cannot renew",
-            "answer while polling",
+            "frequent poll cannot consume an answer at the deadline",
             "unanswered deadline",
             "expiry survives immediate recheck",
             "expiry survives delayed recheck",

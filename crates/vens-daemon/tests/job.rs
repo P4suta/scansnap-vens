@@ -178,6 +178,51 @@ fn a_client_that_departs_before_reserve_or_declines_creation_gets_no_pages() {
 }
 
 #[test]
+fn a_client_departing_during_handoff_stops_before_a_busy_retry() {
+    struct Departing {
+        waiting_checks: u8,
+        reports: Vec<JobEvent>,
+    }
+
+    impl Report for Departing {
+        fn report(&mut self, event: JobEvent) {
+            self.reports.push(event);
+        }
+
+        fn client_waiting(&mut self) -> bool {
+            let remaining = self.waiting_checks;
+            self.waiting_checks = remaining.saturating_sub(1);
+            remaining > 0
+        }
+    }
+
+    let result = (|| {
+        let recorded = events(ONE_SHEET);
+        let busy = changed(ONE_SHEET, 5, 12, &8_u32.to_be_bytes());
+        let mut script = recorded.get(..=RESERVE_REPLY)?.to_vec();
+        script.extend_from_slice(busy.get(4..=STATUS_REPLY)?);
+        script.extend_from_slice(recorded.get(99..=ONE_SHEET_RELEASE_REPLY)?);
+        let mut network = FixtureNetwork::new(script)?;
+        let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
+        let prepared = connected.prepare().ok()?;
+        let reserved = connected.reserve(prepared).ok()?;
+        let mut report = Departing {
+            waiting_checks: 2,
+            reports: Vec::new(),
+        };
+        vens_daemon::job::run_reserved(reserved, &mut report);
+        Some(report.reports)
+    })();
+    assert!(
+        matches!(
+            result.as_deref(),
+            Some([JobEvent::Abandoned { detail: None }])
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn a_keepalive_failure_completes_the_job_with_a_detail() {
     assert_eq!(
         seen(events(ONE_SHEET)),
@@ -645,6 +690,44 @@ fn an_expired_reservation_cannot_authorize_a_diagnosis() {
         0,
         0,
     );
+    assert!(
+        matches!(result.as_deref(),
+            Some([JobEvent::Refused { refusal: Refusal::Busy, detail }])
+                if detail.contains("reservation expires") && detail.contains("Ok(())")
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_status_reply_after_the_reservation_deadline_cannot_authorize_a_job() {
+    struct DelayedStatus(std::array::IntoIter<u64, 5>);
+
+    impl Clock for DelayedStatus {
+        fn wait(&mut self, _: Pause) {}
+
+        fn now(&mut self) -> Elapsed {
+            self.0
+                .next()
+                .map_or(Elapsed::from_millis(30_001), Elapsed::from_millis)
+        }
+    }
+
+    let result = (|| {
+        let mut recorded = events(ONE_SHEET);
+        let status = recorded.get(4..=STATUS_REPLY)?.to_vec();
+        let after_reserve = RESERVE_REPLY.saturating_add(1);
+        recorded.splice(after_reserve..after_reserve, status);
+        let mut network = FixtureNetwork::with_clock(recorded, || {
+            DelayedStatus([0, 0, 0, 29_999, 30_001].into_iter())
+        })?;
+        let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
+        let prepared = connected.prepare().ok()?;
+        let reserved = connected.reserve(prepared).ok()?;
+        let mut reports = Reports::default();
+        vens_daemon::job::run_reserved(reserved, &mut reports);
+        Some(reports.0)
+    })();
     assert!(
         matches!(result.as_deref(),
             Some([JobEvent::Refused { refusal: Refusal::Busy, detail }])

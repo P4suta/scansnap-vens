@@ -14,15 +14,16 @@ fn reservation_expiry() {
     let age = now - requested;
     let remaining = if age < 30_000 { 30_000 - age } else { 0 };
     assert_eq!(live.remaining(clock), remaining);
+    let continuous = now - confirmed < 30_000 && age < 30_000;
+    assert_eq!(live.is_live(clock), continuous);
     let answer: bool = kani::any();
     let mut polled = false;
     let ok = live.refresh(clock, || {
         polled = true;
         answer
     });
-    let continuous = confirmed - requested < 30_000 && now - confirmed < 30_000;
     assert_eq!(polled, continuous);
-    assert_eq!(ok, continuous && (answer || remaining != 0));
+    assert_eq!(ok, continuous);
     assert_eq!(
         live.remaining(clock),
         if continuous && answer {
@@ -56,11 +57,11 @@ fn reservation_expiry() {
         "late confirmation cannot renew"
     );
     kani::cover!(
-        ok && answer && age >= 30_000 && now == u64::MAX,
-        "answer while polling"
+        !ok && answer && age == 30_000 && now - confirmed < 30_000,
+        "frequent poll cannot consume an answer at the deadline"
     );
     kani::cover!(
-        !ok && polled && !answer && age == 30_000,
+        !ok && !polled && !answer && age == 30_000,
         "unanswered deadline"
     );
 }

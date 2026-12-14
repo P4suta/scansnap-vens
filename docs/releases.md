@@ -111,6 +111,9 @@ The reservation must carry the prepared host ID for every address, port, paper s
 The [handoff checks](../crates/vens-net/src/session/handoff.rs) run the retry loop for every busy streak and every point of expiry through 101 attempts.
 Each attempt checks the reservation before sending and each retry requires a busy pause.
 The final response can have any 32-bit status.
+The reservation proof varies the reservation request, confirmation, and current time across all nondecreasing 64-bit clock readings.
+It proves that the live predicate fails at the 30-second boundary before the proof can consume a queued keepalive answer.
+The daemon tests close the client during a busy handoff and require release before another status command.
 Eleven channel proofs separate the first status, each known diagnosis status, every unknown diagnosis status, and the diagnosis-length boundaries.
 They fix 0, 13, 14, 17, 18, 19, and 64 bytes at the channel boundary.
 The channel proof varies every declared reply length and buffer capacity and preserves the exact returned slice length.

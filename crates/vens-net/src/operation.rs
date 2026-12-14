@@ -295,6 +295,13 @@ pub struct ReservedScanner<N: Network> {
     liveness: ReservationLiveness,
 }
 
+/// A failed status recheck that the caller can cancel while it waits.
+#[derive(Debug, PartialEq, Eq)]
+pub enum InterruptibleRecheckError<P> {
+    Cancelled,
+    Recheck(RecheckError<P>),
+}
+
 impl<N: Network> ReservedScanner<N> {
     #[must_use]
     pub const fn scanner_mac(&self) -> MacAddress {
@@ -315,14 +322,59 @@ impl<N: Network> ReservedScanner<N> {
     ///
     /// Fails if the reservation expires, the status request fails, or the scanner reports no registered host.
     pub fn prepare(&mut self) -> Result<Prepared, RecheckError<N::Error>> {
-        let connected = &mut self.connected;
-        recheck(&self.reserved, &mut connected.command, |pause| {
-            if let Some(pause) = pause {
-                connected.clock.wait(pause);
-            }
-            self.liveness
-                .poll(connected.clock.now(), &mut connected.keepalive)
-        })
+        self.recheck_while(&mut || true).0
+    }
+
+    /// Reads the paper position while the caller still needs the result.
+    /// A checked status requires sense data before release.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the caller cancels, the reservation expires, the status request fails, or the scanner reports no registered host.
+    pub fn prepare_while(
+        &mut self,
+        mut waiting: impl FnMut() -> bool,
+    ) -> Result<Prepared, InterruptibleRecheckError<N::Error>> {
+        let (outcome, cancelled) = self.recheck_while(&mut waiting);
+        if cancelled {
+            Err(InterruptibleRecheckError::Cancelled)
+        } else {
+            outcome.map_err(InterruptibleRecheckError::Recheck)
+        }
+    }
+
+    fn recheck_while(
+        &mut self,
+        waiting: &mut impl FnMut() -> bool,
+    ) -> (Result<Prepared, RecheckError<N::Error>>, bool) {
+        let mut cancelled = false;
+        let outcome = {
+            let connected = &mut self.connected;
+            recheck(&self.reserved, &mut connected.command, |pause| {
+                if !waiting() {
+                    cancelled = true;
+                    return false;
+                }
+                if let Some(pause) = pause {
+                    connected.clock.wait(pause);
+                    if !waiting() {
+                        cancelled = true;
+                        return false;
+                    }
+                }
+                self.liveness
+                    .poll(connected.clock.now(), &mut connected.keepalive)
+            })
+        };
+        if !waiting() {
+            cancelled = true;
+        }
+        let outcome = if outcome.is_ok() && !self.liveness.is_live(self.connected.clock.now()) {
+            Err(RecheckError::Expired)
+        } else {
+            outcome
+        };
+        (outcome, cancelled)
     }
 
     /// Releases the scanner without starting a job.
@@ -394,6 +446,10 @@ impl ReservationLiveness {
         now.millis().saturating_sub(earlier.millis()) >= RESERVE_TIMEOUT_MILLIS
     }
 
+    const fn is_live(&self, now: Elapsed) -> bool {
+        !Self::expired_since(now, self.last_poll) && !Self::expired_since(now, self.last_answer)
+    }
+
     fn poll<D: Datagram>(&mut self, now: Elapsed, keepalive: &mut DatagramKeepalive<D>) -> bool {
         self.refresh(now, || {
             let replies = keepalive.replies();
@@ -403,16 +459,14 @@ impl ReservationLiveness {
     }
 
     fn refresh(&mut self, now: Elapsed, answered: impl FnOnce() -> bool) -> bool {
-        if Self::expired_since(now, self.last_poll)
-            || Self::expired_since(self.last_poll, self.last_answer)
-        {
+        if !self.is_live(now) {
             return false;
         }
         self.last_poll = now;
         if answered() {
             self.last_answer = now;
         }
-        !Self::expired_since(now, self.last_answer)
+        true
     }
 }
 
@@ -492,14 +546,32 @@ mod liveness_tests {
     use super::{Elapsed, RESERVE_TIMEOUT_MILLIS, ReservationLiveness};
 
     #[test]
-    fn a_queued_answer_can_renew_a_frequently_polled_reservation() {
+    fn an_answer_before_the_deadline_can_renew_a_frequently_polled_reservation() {
+        let now = Elapsed::from_millis(0);
+        let mut reserve = ReservationLiveness::new(now, now);
+        assert!(reserve.refresh(
+            Elapsed::from_millis(RESERVE_TIMEOUT_MILLIS.saturating_sub(1)),
+            || true
+        ));
+        assert!(reserve.refresh(Elapsed::from_millis(RESERVE_TIMEOUT_MILLIS), || false));
+    }
+
+    #[test]
+    fn a_queued_answer_at_the_deadline_cannot_renew_a_frequently_polled_reservation() {
         let now = Elapsed::from_millis(0);
         let mut reserve = ReservationLiveness::new(now, now);
         assert!(reserve.refresh(
             Elapsed::from_millis(RESERVE_TIMEOUT_MILLIS.saturating_sub(1)),
             || false
         ));
-        assert!(reserve.refresh(Elapsed::from_millis(RESERVE_TIMEOUT_MILLIS), || true));
+        let mut consumed = false;
+        assert!(
+            !reserve.refresh(Elapsed::from_millis(RESERVE_TIMEOUT_MILLIS), || {
+                consumed = true;
+                true
+            })
+        );
+        assert!(!consumed);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use vens_escl::bridge::{Ending, Fault, FeederFault, Refusal, Side};
 use vens_net::{
     control::ControlError,
     network::Network,
-    operation::{self, JobRun, ReservedScanner},
+    operation::{self, InterruptibleRecheckError, JobRun, ReservedScanner},
     scan::{PageSink, ScanError},
     session::{JobFailure, PrepareError, RecheckError},
 };
@@ -216,13 +216,17 @@ where
     if !scanner.renew_for(CREATION_HEADROOM_MILLIS) {
         return refuse_expiring(scanner, report);
     }
-    match scanner.prepare().map(|prepared| prepared.paper()) {
+    match scanner
+        .prepare_while(|| report.client_waiting())
+        .map(|prepared| prepared.paper())
+    {
         Ok(PaperPath::TopChute) => scan_reserved(scanner, report),
         Ok(paper @ (PaperPath::FrontSlot | PaperPath::Absent)) => {
             let release = scanner.release();
             refuse(report, Refusal::NoPaper, &(paper, release));
         }
-        Err(failure) => {
+        Err(InterruptibleRecheckError::Cancelled) => abandon_reserved(scanner, report),
+        Err(InterruptibleRecheckError::Recheck(failure)) => {
             let Some(reason) = recheck_refusal(&failure) else {
                 return refuse_expiring(scanner, report);
             };
