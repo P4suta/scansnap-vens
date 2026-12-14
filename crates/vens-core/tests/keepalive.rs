@@ -82,6 +82,30 @@ fn the_next_round_starts_fifteen_seconds_after_the_last_one() {
 }
 
 #[test]
+fn an_answer_at_sixty_seconds_does_not_suppress_the_next_round() {
+    let schedule = Schedule::starting(Elapsed::from_millis(17));
+    assert_eq!(
+        decisions(
+            schedule,
+            &[
+                (17, false),
+                (17, true),
+                (60_017, false),
+                (60_017, true),
+                (75_016, false),
+                (75_017, false),
+            ]
+        ),
+        [
+            (17, Due::Send),
+            (60_017, Due::Send),
+            (75_016, Due::Wait),
+            (75_017, Due::Send),
+        ]
+    );
+}
+
+#[test]
 fn a_long_gap_keeps_rounds_aligned_with_the_start_time() {
     let start = u64::MAX % 15_000;
     let schedule = Schedule::starting(Elapsed::from_millis(start));

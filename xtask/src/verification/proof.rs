@@ -509,6 +509,8 @@ const PROOFS: &[Proof] = &[
             "before round boundary",
             "last possible round",
             "skipped round",
+            "one minute after start",
+            "round after one minute",
             "maximum polling gap",
         ],
     ),
@@ -1009,7 +1011,9 @@ impl Proof {
             "--harness",
             self.harness,
         ]);
-        if self.package == "vens-escl" {
+        if self.harness == "keepalive::proofs::keepalive_rounds" {
+            command.args(["-Z", "unstable-options", "--cbmc-args", "--z3"]);
+        } else if self.package == "vens-escl" {
             command.args([
                 "-Z",
                 "unstable-options",

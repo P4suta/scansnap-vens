@@ -29,7 +29,7 @@ During development, `mise x -- just verify-local` runs the same sequence without
 Routine continuous integration runs `mise x -- just check`, which includes the fast regressions with redacted scanner recordings and virtual clocks.
 
 Use Docker with Buildx and Linux containers on Arm64 or x86-64.
-The [verification image](../verification/scan/Dockerfile) pins Rust, Kani 0.68.0, and cargo-mutants 27.1.0.
+The [verification image](../verification/scan/Dockerfile) pins Rust, Kani 0.68.0, Z3 5.4.1, and cargo-mutants 27.1.0.
 The first build downloads the tools and locked dependencies.
 After the workspace checks, the runner starts one container at a time without network access.
 Each container has limits of two CPUs, 2 GiB of memory, and 900 seconds.
@@ -107,7 +107,8 @@ It checks that a release failure preserves the original sheet count or scan erro
 Other proofs check button events, the last 16 press identifiers, keepalive retries, and the 30-second reservation deadline.
 The check also verifies that a late reply can't renew an expired reservation.
 The [keepalive checks](../crates/vens-core/src/keepalive/proofs.rs) cover the first send and a second poll after an answer for any nondecreasing pair of 64-bit timestamps.
-They check the exact round number for the first three rounds and a gap of `u64::MAX` milliseconds.
+Kani uses [Z3](https://github.com/Z3Prover/z3/releases/tag/z3-5.4.1) to check that the round number equals the elapsed milliseconds divided by 15,000 and rounded down.
+The proof includes the boundaries at 60 and 75 seconds and a gap of `u64::MAX` milliseconds.
 A separate check varies both round numbers to verify the retry interval, the three attempts per round, and the reset after a round change.
 
 The [transfer proofs](../crates/vens-escl/src/bridge/transfer/proofs.rs) compare the behavior of a bridge with two queue slots to an independent model.

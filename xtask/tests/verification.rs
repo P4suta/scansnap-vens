@@ -214,6 +214,21 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
 }
 
 #[test]
+fn the_round_number_proof_runs_with_z3() {
+    for (selector, required) in [("keepalive_rounds", true), ("keepalive_retries", false)] {
+        let result = Fixture::new().and_then(|fixture| {
+            let run = fixture.run(&["prove", selector], REPORT, "1", "")?;
+            let calls = fs::read_to_string(fixture.0.path().join("commands"))?;
+            let harness = format!("--harness keepalive::proofs::{selector}");
+            Ok(!run.status.success()
+                && calls.contains(&harness)
+                && calls.contains("--cbmc-args --z3") == required)
+        });
+        assert_eq!(result.ok(), Some(true), "{selector}");
+    }
+}
+
+#[test]
 fn a_successful_exit_cannot_hide_an_unreachable_cover() {
     let log = REPORT
         .replace("4 of 4", "3 of 4")

@@ -77,7 +77,8 @@ fn keepalive_rounds() {
     let (round, due) = Schedule::starting(first).poll(first);
     assert!(due == Due::Send && round.round == 0 && round.last == start);
     let (next, due) = round.answered().poll(Elapsed::from_millis(now));
-    let elapsed = now - start;
+    let elapsed = now.saturating_sub(start);
+    assert!(elapsed == now - start);
     let index = next.round;
     if elapsed < 15_000 {
         assert!(due == Due::Wait && next == round.answered());
@@ -88,6 +89,10 @@ fn keepalive_rounds() {
     assert!((index == 1) == (15_000..30_000).contains(&elapsed));
     assert!((index == 2) == (30_000..45_000).contains(&elapsed));
     assert!(index <= u64::MAX / 15_000);
+    kani::assert(
+        index == elapsed / 15_000,
+        "The keepalive round must count every complete 15-second interval.",
+    );
     if elapsed == u64::MAX {
         assert!(index == u64::MAX / 15_000);
     }
@@ -97,5 +102,7 @@ fn keepalive_rounds() {
         "last possible round"
     );
     kani::cover!(elapsed > 30_000 && index > 1, "skipped round");
+    kani::cover!(elapsed == 60_000 && index == 4, "one minute after start");
+    kani::cover!(elapsed == 75_000 && index == 5, "round after one minute");
     kani::cover!(elapsed == u64::MAX, "maximum polling gap");
 }

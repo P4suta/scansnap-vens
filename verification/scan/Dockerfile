@@ -17,6 +17,21 @@ RUN set -eu; \
     timeout -s KILL 900 cargo kani setup --use-local-bundle /tmp/kani.tar.gz; \
     rm -f /tmp/kani.tar.gz /tmp/kani.sha256
 RUN timeout -s KILL 900 cargo install --locked cargo-mutants --version 27.1.0
+# The elapsed time and the round number range over all 64 bits.
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        arm64) package=z3-5.4.1-arm64-glibc-2.38; digest=9e8f781f15a423ede5bd491b665966dbb607d9f9c4f9f9b502116f271d1b050f ;; \
+        amd64) package=z3-5.4.1-x64-glibc-2.39; digest=b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85 ;; \
+        *) echo "Unsupported verification architecture $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    url="https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/$package.zip"; \
+    curl --proto '=https' --fail --silent --show-error --location --max-time 900 "$url" -o /tmp/z3.zip; \
+    printf '%s  /tmp/z3.zip\n' "$digest" > /tmp/z3.sha256; \
+    sha256sum --check --strict /tmp/z3.sha256; \
+    unzip -p /tmp/z3.zip "$package/bin/z3" > /usr/local/bin/z3; \
+    chmod 755 /usr/local/bin/z3; \
+    z3 -version; \
+    rm -f /tmp/z3.zip /tmp/z3.sha256
 WORKDIR /work
 ENTRYPOINT ["timeout", "-s", "KILL", "900"]
 
