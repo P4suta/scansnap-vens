@@ -5,6 +5,9 @@ mod refinement;
 #[cfg(kani)]
 mod specification;
 
+#[cfg(kani)]
+pub use specification::{Handoff, Inquiry};
+
 use core::num::NonZeroU16;
 
 use crate::{

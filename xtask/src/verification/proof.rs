@@ -205,6 +205,17 @@ const PROOFS: &[Proof] = &[
             "unknown status with busy low bits",
         ],
     ),
+    Proof::network(
+        "session::handoff::recheck_retries",
+        &[
+            "status stopped before the first send",
+            "expired during a busy wait",
+            "status check on attempt 101",
+            "diagnosis succeeded on attempt 101",
+            "status exhausted its retries",
+            "diagnosis exhausted its retries",
+        ],
+    ),
     Proof::specification(
         "rules::proofs::diagnosis_partition",
         &[

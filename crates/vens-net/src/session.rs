@@ -1,4 +1,6 @@
 #[cfg(kani)]
+mod handoff;
+#[cfg(kani)]
 mod proofs;
 #[cfg(kani)]
 mod registration;
