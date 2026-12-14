@@ -25,7 +25,7 @@ use crate::{
     keepalive::{DatagramKeepalive, Keepalive},
     network::{Connection, Network},
     scan::{Clock, PageSink},
-    search::{SearchError, search},
+    search::{Datagram, SearchError, search},
     session::{
         Host, JobFailure, PrepareError, Prepared, RecheckError, Reserved, SessionError, prepare,
         recheck, reserve,
@@ -304,11 +304,8 @@ impl<N: Network> ReservedScanner<N> {
     /// Processes timely keepalive answers and checks that the reservation still has the requested time left.
     pub fn renew_for(&mut self, minimum_millis: u64) -> bool {
         let now = self.connected.clock.now();
-        self.liveness.refresh(now, || {
-            let replies = self.connected.keepalive.replies();
-            self.connected.keepalive.tick(now);
-            self.connected.keepalive.replies() != replies
-        }) && self.liveness.remaining(now) >= minimum_millis
+        self.liveness.poll(now, &mut self.connected.keepalive)
+            && self.liveness.remaining(now) >= minimum_millis
     }
 
     /// Reads the paper position after the scanner has spent time waiting.
@@ -316,9 +313,13 @@ impl<N: Network> ReservedScanner<N> {
     ///
     /// # Errors
     ///
-    /// Fails if the status request fails or the scanner reports no registered host.
+    /// Fails if the reservation expires, the status request fails, or the scanner reports no registered host.
     pub fn prepare(&mut self) -> Result<Prepared, RecheckError<N::Error>> {
-        recheck(&self.reserved, &mut self.connected.command)
+        let connected = &mut self.connected;
+        recheck(&self.reserved, &mut connected.command, || {
+            self.liveness
+                .poll(connected.clock.now(), &mut connected.keepalive)
+        })
     }
 
     /// Releases the scanner without starting a job.
@@ -388,6 +389,14 @@ impl ReservationLiveness {
 
     const fn expired_since(now: Elapsed, earlier: Elapsed) -> bool {
         now.millis().saturating_sub(earlier.millis()) >= RESERVE_TIMEOUT_MILLIS
+    }
+
+    fn poll<D: Datagram>(&mut self, now: Elapsed, keepalive: &mut DatagramKeepalive<D>) -> bool {
+        self.refresh(now, || {
+            let replies = keepalive.replies();
+            keepalive.tick(now);
+            keepalive.replies() != replies
+        })
     }
 
     fn refresh(&mut self, now: Elapsed, answered: impl FnOnce() -> bool) -> bool {

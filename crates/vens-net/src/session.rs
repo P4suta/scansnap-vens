@@ -60,6 +60,7 @@ pub enum PrepareError<P> {
 /// A failed status check on a held reservation, including any diagnosis.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RecheckError<P> {
+    Expired,
     Status(PrepareError<P>),
     CheckCondition(Condition),
     SenseCommand(ChannelError<P>),
@@ -144,10 +145,17 @@ pub fn reserve<T: Stream>(
 pub(crate) fn recheck<S: Stream>(
     _reservation: &Reserved,
     command: &mut CommandChannel<S>,
+    mut live: impl FnMut() -> bool,
 ) -> Result<Prepared, RecheckError<S::Error>> {
+    if !live() {
+        return Err(RecheckError::Expired);
+    }
     match prepare(command) {
         Err(PrepareError::StatusRefused(ScsiStatus::CheckCondition)) => {}
         status => return status.map_err(RecheckError::Status),
+    }
+    if !live() {
+        return Err(RecheckError::Expired);
     }
     let mut buffer = [0; STATUS_CAPACITY];
     let reply = command

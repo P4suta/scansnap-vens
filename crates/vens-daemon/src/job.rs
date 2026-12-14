@@ -14,7 +14,7 @@ use vens_net::{
     network::Network,
     operation::{self, JobRun, ReservedScanner},
     scan::{PageSink, ScanError},
-    session::{JobFailure, PrepareError},
+    session::{JobFailure, PrepareError, RecheckError},
 };
 
 /// Gives the handoff enough time for a keepalive retry round.
@@ -181,6 +181,7 @@ where
             let release = scanner.release();
             refuse(report, Refusal::NoPaper, &(paper, release));
         }
+        Err(RecheckError::Expired) => refuse_expiring(scanner, report),
         Err(failure) => {
             let release = scanner.release();
             refuse(report, Refusal::Unreachable, &(failure, release));
