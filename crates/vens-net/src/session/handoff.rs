@@ -12,6 +12,7 @@ struct Peer<'a> {
     allowed: &'a Cell<bool>,
     status: u32,
     sense: u32,
+    diagnosis: [u8; 64],
     length: u8,
     step: u8,
 }
@@ -48,15 +49,7 @@ impl Stream for Peer<'_> {
                 assert_eq!(bytes.len(), 48);
                 bytes.copy_from_slice(&[0; 48]);
             }
-            6 => {
-                let mut jam = [0; 64];
-                jam[0] = 0x70;
-                jam[2] = 3;
-                jam[7] = 10;
-                jam[12] = 0x80;
-                jam[13] = 1;
-                bytes.copy_from_slice(&jam[..usize::from(self.length)]);
-            }
+            6 => bytes.copy_from_slice(&self.diagnosis[..usize::from(self.length)]),
             _ => panic!("unexpected reply on a held reservation"),
         }
         self.step += 1;
@@ -71,6 +64,12 @@ impl Stream for Peer<'_> {
 fn reserved_status() {
     let status: u32 = kani::any();
     let sense: u32 = kani::any();
+    let mut diagnosis = [0; 64];
+    diagnosis[0] = 0x70;
+    diagnosis[2] = 3;
+    diagnosis[7] = 10;
+    diagnosis[12] = 0x80;
+    diagnosis[13] = 1;
     let length: u8 = kani::any();
     kani::assume(length <= 64);
     let mac = MacAddress::new(kani::any());
@@ -82,6 +81,7 @@ fn reserved_status() {
         allowed: &allowed,
         status,
         sense,
+        diagnosis,
         length,
         step: 0,
     };
@@ -150,7 +150,10 @@ fn reserved_status() {
         }),
         _ => panic!("diagnosis must end the handoff"),
     };
-    assert_eq!(outcome, expected);
+    kani::assert(
+        outcome == expected,
+        "The handoff must preserve the status or the exact diagnosis from the wire.",
+    );
     kani::cover!(!live && status == 2, "expired before a reserved status");
     kani::cover!(asks && !renewed, "expired after a checked status");
     kani::cover!(
@@ -182,6 +185,85 @@ fn reserved_status() {
     kani::cover!(
         answered && sense == 0x10008,
         "unknown diagnosis status preserves upper bits"
+    );
+}
+
+// The decoder proof varies all raw bytes and reserved_status covers the channel.
+// Preserve every decoded condition and error at the typed boundary between them.
+#[kani::proof]
+fn diagnosis_result() {
+    let decoded: Result<Condition, SenseError> = kani::any();
+    let actual = super::diagnosis_error::<()>(decoded);
+    match decoded {
+        Ok(condition) => {
+            kani::assert(
+                actual == RecheckError::CheckCondition(condition),
+                "Every decoded condition and its fields must be preserved.",
+            );
+        }
+        Err(error) => {
+            kani::assert(
+                actual == RecheckError::InvalidSense(error),
+                "Every decoding error and its fields must be preserved.",
+            );
+        }
+    }
+    kani::cover!(
+        decoded == Ok(Condition::EndOfSide),
+        "end diagnosis is preserved"
+    );
+    kani::cover!(
+        decoded == Ok(Condition::PaperJam),
+        "jam diagnosis is preserved"
+    );
+    kani::cover!(
+        decoded == Ok(Condition::CoverOpen),
+        "cover diagnosis is preserved"
+    );
+    kani::cover!(
+        decoded == Ok(Condition::NoPaper),
+        "empty diagnosis is preserved"
+    );
+    kani::cover!(
+        decoded == Ok(Condition::DoubleFeed),
+        "overlap diagnosis is preserved"
+    );
+    kani::cover!(
+        decoded == Ok(Condition::NoDataYet),
+        "pending diagnosis is preserved"
+    );
+    kani::cover!(
+        decoded == Ok(Condition::InvalidField),
+        "invalid field diagnosis is preserved"
+    );
+    kani::cover!(
+        decoded
+            == Ok(Condition::Unrecognized {
+                key: u8::MAX,
+                code: u8::MAX,
+                qualifier: u8::MAX,
+            }),
+        "unrecognized diagnosis fields are preserved"
+    );
+    kani::cover!(
+        decoded
+            == Err(SenseError::Truncated {
+                expected: usize::MAX,
+                actual: usize::MAX,
+            }),
+        "truncated diagnosis fields are preserved"
+    );
+    kani::cover!(
+        decoded == Err(SenseError::UnsupportedResponse { byte: u8::MAX }),
+        "unsupported response is preserved"
+    );
+    kani::cover!(
+        decoded
+            == Err(SenseError::InvalidLength {
+                additional: u8::MAX,
+                actual: usize::MAX,
+            }),
+        "invalid length fields are preserved"
     );
 }
 

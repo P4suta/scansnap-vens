@@ -233,6 +233,22 @@ const PROOFS: &[Proof] = &[
             "unknown diagnosis status preserves upper bits",
         ],
     ),
+    Proof::network(
+        "session::handoff::diagnosis_result",
+        &[
+            "end diagnosis is preserved",
+            "jam diagnosis is preserved",
+            "cover diagnosis is preserved",
+            "empty diagnosis is preserved",
+            "overlap diagnosis is preserved",
+            "pending diagnosis is preserved",
+            "invalid field diagnosis is preserved",
+            "unrecognized diagnosis fields are preserved",
+            "truncated diagnosis fields are preserved",
+            "unsupported response is preserved",
+            "invalid length fields are preserved",
+        ],
+    ),
     Proof::daemon(
         "job::proofs::feeder_diagnosis",
         &[

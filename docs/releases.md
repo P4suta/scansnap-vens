@@ -113,7 +113,8 @@ The final response can have any 32-bit status.
 The channel proof varies both status words and the validity of the reservation before each command.
 It checks each outgoing header with the rules for the recordings and stops at the first busy pause.
 The scanner reports a registered host and paper in the top chute.
-The length of the jam report varies from zero to 64 bytes.
+The channel proof preserves the status decision and all diagnosis lengths through 64 bytes.
+An exhaustive typed proof preserves every condition, decoding error, and associated field from the decoder.
 The [daemon proof](../crates/vens-daemon/src/job/proofs.rs) varies every byte of a diagnosis through 64 bytes.
 It compares the reason for refusing the job, the bridge's response and HTTP status, and the fault on an already failed scan with the independent feeder rules.
 The recovery rules determine when a diagnosis ends a scan.

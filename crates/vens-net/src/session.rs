@@ -182,6 +182,14 @@ fn retry_busy<P>(
     .unwrap_or(Err(RecheckError::Expired))
 }
 
+#[cfg_attr(kani, inline(always))]
+fn diagnosis_error<P>(decoded: Result<Condition, SenseError>) -> RecheckError<P> {
+    match decoded {
+        Ok(condition) => RecheckError::CheckCondition(condition),
+        Err(error) => RecheckError::InvalidSense(error),
+    }
+}
+
 // Section 7.3 permits diagnosis only while the host holds the reservation.
 pub(crate) fn recheck<S: Stream>(
     _reservation: &Reserved,
@@ -202,10 +210,7 @@ pub(crate) fn recheck<S: Stream>(
         if reply.status != ScsiStatus::Good {
             return Err(RecheckError::SenseRefused(reply.status));
         }
-        Err(match sense::decode(reply.data) {
-            Ok(condition) => RecheckError::CheckCondition(condition),
-            Err(error) => RecheckError::InvalidSense(error),
-        })
+        Err(diagnosis_error(sense::decode(reply.data)))
     })
 }
 

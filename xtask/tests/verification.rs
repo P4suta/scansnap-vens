@@ -238,6 +238,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "session::handoff::reserved_status",
         ),
         (
+            "diagnosis_result",
+            "vens-net",
+            "session::handoff::diagnosis_result",
+        ),
+        (
             "drain_after_overflow",
             "vens-escl",
             "bridge::transfer::lifecycle::drain_after_overflow",
