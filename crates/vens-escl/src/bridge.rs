@@ -77,7 +77,8 @@ pub enum FeederFault {
 }
 
 impl FeederFault {
-    const fn fault(self) -> Fault {
+    #[must_use]
+    pub const fn fault(self) -> Fault {
         match self {
             Self::Jam => Fault::Jam,
             Self::CoverOpen => Fault::CoverOpen,

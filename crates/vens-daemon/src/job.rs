@@ -88,6 +88,28 @@ fn refuse<T: Report>(report: &mut T, refusal: Refusal, detail: &impl Debug) {
     });
 }
 
+const fn feeder_fault(condition: Condition) -> Option<FeederFault> {
+    match condition {
+        Condition::PaperJam => Some(FeederFault::Jam),
+        Condition::CoverOpen => Some(FeederFault::CoverOpen),
+        Condition::DoubleFeed => Some(FeederFault::DoubleFeed),
+        Condition::EndOfSide
+        | Condition::NoPaper
+        | Condition::NoDataYet
+        | Condition::InvalidField
+        | Condition::Unrecognized { .. } => None,
+    }
+}
+
+fn scan_fault<E, K>(failure: &ScanError<E, K>) -> Fault {
+    match failure {
+        ScanError::Job(JobError::Condition(condition)) => {
+            feeder_fault(*condition).map_or(Fault::Scanner, FeederFault::fault)
+        }
+        ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => Fault::Scanner,
+    }
+}
+
 fn ending<E: Debug>(run: JobRun<E, JpegError>) -> (Ending, Option<String>) {
     let (ending, failure) = match run.outcome {
         Ok(_) => (Ending::Completed, None),
@@ -96,12 +118,7 @@ fn ending<E: Debug>(run: JobRun<E, JpegError>) -> (Ending, Option<String>) {
             Some(format!("release failed: {failure:?}")),
         ),
         Err(JobFailure::Scan { failure, release }) => {
-            let fault = match failure {
-                ScanError::Job(JobError::Condition(Condition::PaperJam)) => Fault::Jam,
-                ScanError::Job(JobError::Condition(Condition::CoverOpen)) => Fault::CoverOpen,
-                ScanError::Job(JobError::Condition(Condition::DoubleFeed)) => Fault::DoubleFeed,
-                ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => Fault::Scanner,
-            };
+            let fault = scan_fault(&failure);
             (
                 Ending::Failed(fault),
                 Some(format!("{failure:?}; release: {release:?}")),
@@ -167,6 +184,22 @@ where
     scan_reserved(reserved, report);
 }
 
+// An expired reservation has a separate release report.
+fn recheck_refusal<E>(failure: &RecheckError<E>) -> Option<Refusal> {
+    Some(match failure {
+        RecheckError::Expired => return None,
+        RecheckError::Status(error) => prepare_refusal(error),
+        RecheckError::CheckCondition(Condition::NoPaper) => Refusal::NoPaper,
+        RecheckError::CheckCondition(condition) => {
+            feeder_fault(*condition).map_or(Refusal::Unreachable, Refusal::Feeder)
+        }
+        failure if failure.is_busy() => Refusal::Busy,
+        RecheckError::SenseCommand(_)
+        | RecheckError::SenseRefused(_)
+        | RecheckError::InvalidSense(_) => Refusal::Unreachable,
+    })
+}
+
 /// Runs an eSCL job on the scanner that the button worker holds.
 pub fn run_reserved<N, T>(mut scanner: ReservedScanner<N>, report: &mut T)
 where
@@ -187,24 +220,8 @@ where
             refuse(report, Refusal::NoPaper, &(paper, release));
         }
         Err(failure) => {
-            let reason = match &failure {
-                RecheckError::Expired => return refuse_expiring(scanner, report),
-                RecheckError::Status(error) => prepare_refusal(error),
-                RecheckError::CheckCondition(Condition::NoPaper) => Refusal::NoPaper,
-                RecheckError::CheckCondition(Condition::PaperJam) => {
-                    Refusal::Feeder(FeederFault::Jam)
-                }
-                RecheckError::CheckCondition(Condition::CoverOpen) => {
-                    Refusal::Feeder(FeederFault::CoverOpen)
-                }
-                RecheckError::CheckCondition(Condition::DoubleFeed) => {
-                    Refusal::Feeder(FeederFault::DoubleFeed)
-                }
-                failure if failure.is_busy() => Refusal::Busy,
-                RecheckError::CheckCondition(_)
-                | RecheckError::SenseCommand(_)
-                | RecheckError::SenseRefused(_)
-                | RecheckError::InvalidSense(_) => Refusal::Unreachable,
+            let Some(reason) = recheck_refusal(&failure) else {
+                return refuse_expiring(scanner, report);
             };
             let release = scanner.release();
             refuse(report, reason, &(failure, release));
