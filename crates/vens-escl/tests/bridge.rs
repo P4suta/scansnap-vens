@@ -313,6 +313,7 @@ fn each_refusal_answers_the_job_request_and_frees_the_bridge() {
     let answers = [
         Refusal::NoPaper,
         Refusal::Feeder(FeederFault::Jam),
+        Refusal::Feeder(FeederFault::DoubleFeed),
         Refusal::Unregistered,
         Refusal::Busy,
         Refusal::Unreachable,
@@ -333,6 +334,7 @@ fn each_refusal_answers_the_job_request_and_frees_the_bridge() {
         [
             Response::Conflict(Conflict::NoPaper),
             Response::Conflict(Conflict::Failed(Fault::Jam)),
+            Response::Conflict(Conflict::Failed(Fault::DoubleFeed)),
             Response::Conflict(Conflict::Unregistered),
             Response::Unavailable(Unavailable::ScannerBusy),
             Response::Unavailable(Unavailable::ScannerUnreachable),

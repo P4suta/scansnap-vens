@@ -187,6 +187,9 @@ where
                 RecheckError::CheckCondition(Condition::PaperJam) => {
                     Refusal::Feeder(FeederFault::Jam)
                 }
+                RecheckError::CheckCondition(Condition::DoubleFeed) => {
+                    Refusal::Feeder(FeederFault::DoubleFeed)
+                }
                 failure if failure.is_busy() => Refusal::Busy,
                 RecheckError::Status(_)
                 | RecheckError::CheckCondition(_)

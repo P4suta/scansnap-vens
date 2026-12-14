@@ -321,9 +321,18 @@ fn checked_handoff<C: Clock>(
     busy_status: usize,
     busy_sense: usize,
 ) -> Option<Vec<JobEvent>> {
+    diagnosed_handoff(clock, busy_status, busy_sense, 1)
+}
+
+fn diagnosed_handoff<C: Clock>(
+    clock: impl FnMut() -> C,
+    busy_status: usize,
+    busy_sense: usize,
+    qualifier: u8,
+) -> Option<Vec<JobEvent>> {
     let recorded = events(ONE_SHEET);
     let checked = changed(ONE_SHEET, 5, 12, &2_u32.to_be_bytes());
-    let jam = changed(ONE_SHEET, ONE_SHEET_LAST_SENSE, QUALIFIER, &[1]);
+    let diagnosis = changed(ONE_SHEET, ONE_SHEET_LAST_SENSE, QUALIFIER, &[qualifier]);
     let mut script = recorded.get(..=RESERVE_REPLY)?.to_vec();
     let busy = changed(ONE_SHEET, 5, 12, &8_u32.to_be_bytes());
     for _ in 0..busy_status {
@@ -334,7 +343,7 @@ fn checked_handoff<C: Clock>(
     for _ in 0..busy_sense {
         script.extend_from_slice(busy.get(94..=ONE_SHEET_LAST_SENSE)?);
     }
-    script.extend_from_slice(jam.get(94..=ONE_SHEET_LAST_SENSE)?);
+    script.extend_from_slice(diagnosis.get(94..=ONE_SHEET_LAST_SENSE)?);
     script.extend_from_slice(recorded.get(99..=ONE_SHEET_RELEASE_REPLY)?);
     let mut network = FixtureNetwork::with_clock(script, clock)?;
     let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
@@ -417,6 +426,20 @@ fn a_jam_at_handoff_reaches_the_client_without_creating_a_job() {
         matches!(response,
         Some((Conflict::Failed(Fault::Jam), ref wire, status))
             if wire.starts_with(b"HTTP/1.1 409 Conflict\r\n") && status.adf == AdfState::Jam && status.job.is_none()),
+        "{events:?} {response:?}"
+    );
+}
+
+#[test]
+fn a_possible_overlap_at_handoff_stops_job_creation() {
+    let now = AtomicU64::new(0);
+    let events = diagnosed_handoff(|| Manual(&now), 0, 0, 7);
+    let response = events.as_deref().and_then(handoff_response);
+    assert!(
+        matches!(response,
+            Some((Conflict::Failed(Fault::DoubleFeed), ref wire, status))
+                if wire.starts_with(b"HTTP/1.1 409 Conflict\r\n")
+                    && status.adf == AdfState::MultipickDetected && status.job.is_none()),
         "{events:?} {response:?}"
     );
 }

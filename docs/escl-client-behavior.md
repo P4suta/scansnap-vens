@@ -61,9 +61,10 @@ The bridge accepts new reads of an unacknowledged drained job fault for up to 60
 The first complete fault response starts a ten-second feeder hint interval.
 If the [paper check on a held reservation](scan-rules.md#before-a-scan) reports a jam, the bridge refuses the job with 409 and sends no job location.
 The feeder hint shows `ScannerAdfJam` for ten seconds after the socket accepts the whole response.
+For a [possible overlap](scan-rules.md#when-the-job-ends), the bridge returns 409 and shows `ScannerAdfMultipickDetected` for the same interval.
 An empty feeder follows the same timing.
 The bridge ignores failed writes and responses for earlier jobs when it updates the feeder state.
-A status request waits for a pending no-paper response to finish.
+A status request waits for a pending feeder refusal to finish.
 
 On 2026-11-18 Image Capture sent `Content-Type: text/xml` and saved both sides of an A4 sheet as images of 2592 by 3648 pixels.
 The bridge accepts `text/xml` and `application/xml` for job requests, following the media types in [RFC 7303](https://www.rfc-editor.org/rfc/rfc7303#section-9).

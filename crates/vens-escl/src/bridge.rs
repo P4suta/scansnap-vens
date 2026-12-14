@@ -71,12 +71,15 @@ pub enum Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeederFault {
     Jam,
+    /// The scanner reported a possible overlap.
+    DoubleFeed,
 }
 
 impl FeederFault {
     const fn fault(self) -> Fault {
         match self {
             Self::Jam => Fault::Jam,
+            Self::DoubleFeed => Fault::DoubleFeed,
         }
     }
 }
