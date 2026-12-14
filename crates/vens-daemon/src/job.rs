@@ -184,6 +184,7 @@ where
         Err(failure) => {
             let reason = match &failure {
                 RecheckError::Expired => return refuse_expiring(scanner, report),
+                RecheckError::CheckCondition(Condition::NoPaper) => Refusal::NoPaper,
                 RecheckError::CheckCondition(Condition::PaperJam) => {
                     Refusal::Feeder(FeederFault::Jam)
                 }

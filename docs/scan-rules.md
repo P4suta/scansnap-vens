@@ -48,6 +48,8 @@ When the button worker hands its reservation to an eSCL client, the bridge check
 The extra status check and the decision to apply section 8.1 to it are host policy.
 On `CHECK CONDITION`, the bridge requests a diagnosis while the reservation remains valid and releases the scanner without feeding a sheet.
 The job refusal includes the diagnosis or the reason it failed.
+If the diagnosis reports an empty feeder, the bridge refuses job creation and reports the empty feeder to the client.
+Only a job that already started can finish a stack.
 If the reservation expires before either request, the bridge refuses the job as busy and sends no further command on the command connection.
 Each request gets up to 100 retries on `BUSY`.
 The bridge checks the reservation again after each pause and reports a busy scanner if the retries run out.

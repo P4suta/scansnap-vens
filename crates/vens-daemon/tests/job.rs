@@ -445,6 +445,20 @@ fn a_possible_overlap_at_handoff_stops_job_creation() {
 }
 
 #[test]
+fn an_empty_feeder_at_handoff_refuses_job_creation() {
+    let now = AtomicU64::new(0);
+    let events = diagnosed_handoff(|| Manual(&now), 0, 0, 3);
+    let response = events.as_deref().and_then(handoff_response);
+    assert!(
+        matches!(response,
+            Some((Conflict::NoPaper, ref wire, status))
+                if wire.starts_with(b"HTTP/1.1 409 Conflict\r\n")
+                    && status.adf == AdfState::Empty && status.job.is_none()),
+        "{events:?} {response:?}"
+    );
+}
+
+#[test]
 fn a_status_check_and_its_diagnosis_each_get_one_hundred_busy_retries() {
     struct Waits<'a>(&'a AtomicU64);
 
