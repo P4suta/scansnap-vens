@@ -165,10 +165,12 @@ const fn rejected(marker: &'static str) -> Expectation {
 
 pub(crate) const STATIC_TYPE_FIXTURES: &[Fixture] = &[
     static_type_fixture!("concrete", Expectation::Accepted),
+    static_type_fixture!("unique_ownership", Expectation::Accepted),
     static_type_fixture!("direct", rejected(STATIC_TYPES_MARKER)),
     static_type_fixture!("alias", rejected(STATIC_TYPES_MARKER)),
     static_type_fixture!("inferred", rejected(STATIC_TYPES_MARKER)),
     static_type_fixture!("trait_object", rejected(STATIC_TYPES_MARKER)),
+    static_type_fixture!("boxed_trait_object", rejected(STATIC_TYPES_MARKER)),
     static_type_fixture!("authored_macro", rejected(STATIC_TYPES_MARKER)),
     static_type_fixture!("shared_mutation", rejected(STATIC_TYPES_MARKER)),
     static_type_fixture!("unused_alias", rejected(STATIC_TYPES_MARKER)),

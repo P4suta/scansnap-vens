@@ -33,9 +33,7 @@ fn check(cx: &LateContext<'_>, value: Ty<'_>, span: Span) {
             ty::Dynamic(..) => true,
             ty::Adt(definition, _) => matches!(
                 cx.tcx.def_path_str(definition.did()).as_str(),
-                "alloc::boxed::Box"
-                    | "std::boxed::Box"
-                    | "alloc::sync::Arc"
+                "alloc::sync::Arc"
                     | "std::sync::Arc"
                     | "alloc::rc::Rc"
                     | "std::rc::Rc"

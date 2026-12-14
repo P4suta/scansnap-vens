@@ -1,4 +1,4 @@
 fn main() {
-    let value: std::boxed::Box<u8> = std::boxed::Box::new(3);
+    let value: std::sync::Arc<u8> = std::sync::Arc::new(3);
     assert_eq!(*value, 3);
 }
