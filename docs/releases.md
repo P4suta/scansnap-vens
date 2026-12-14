@@ -111,8 +111,10 @@ The reservation must carry the prepared host ID for every address, port, paper s
 The [handoff checks](../crates/vens-net/src/session/handoff.rs) run the retry loop for every busy streak and every point of expiry through 101 attempts.
 Each attempt checks the reservation before sending and each retry requires a busy pause.
 The final response can have any 32-bit status.
-Six channel proofs separate the first status, each known diagnosis status, every unknown diagnosis status, and the diagnosis length.
-Together, they vary both 32-bit status words and all diagnosis lengths through 64 bytes.
+Eleven channel proofs separate the first status, each known diagnosis status, every unknown diagnosis status, and the diagnosis-length boundaries.
+They fix 0, 13, 14, 17, 18, 19, and 64 bytes at the channel boundary.
+The channel proof varies every declared reply length and buffer capacity and preserves the exact returned slice length.
+The decoder proof varies every length through 64 bytes and every input byte that can affect the result.
 They check each outgoing header with the rules for the recordings and stop at the first busy pause.
 The scanner reports a registered host and paper in the top chute.
 An exhaustive typed proof preserves every condition, decoding error, and associated field from the decoder.

@@ -298,9 +298,34 @@ const COMMAND_PROOF_ROUTES: &[(&str, &str, &str)] = &[
         "session::handoff::reserved_unknown_diagnosis_status",
     ),
     (
-        "reserved_diagnosis_length",
+        "reserved_empty_diagnosis_length",
         "vens-net",
-        "session::handoff::reserved_diagnosis_length",
+        "session::handoff::reserved_empty_diagnosis_length",
+    ),
+    (
+        "reserved_last_truncated_diagnosis_length",
+        "vens-net",
+        "session::handoff::reserved_last_truncated_diagnosis_length",
+    ),
+    (
+        "reserved_shortest_invalid_diagnosis_length",
+        "vens-net",
+        "session::handoff::reserved_shortest_invalid_diagnosis_length",
+    ),
+    (
+        "reserved_last_incomplete_diagnosis_length",
+        "vens-net",
+        "session::handoff::reserved_last_incomplete_diagnosis_length",
+    ),
+    (
+        "reserved_first_extra_diagnosis_length",
+        "vens-net",
+        "session::handoff::reserved_first_extra_diagnosis_length",
+    ),
+    (
+        "reserved_full_diagnosis_length",
+        "vens-net",
+        "session::handoff::reserved_full_diagnosis_length",
     ),
     (
         "diagnosis_result",

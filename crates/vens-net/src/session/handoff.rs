@@ -213,6 +213,7 @@ fn reserved_good_diagnosis_status() {
         "A good diagnosis status must decode the diagnosis.",
     );
     kani::cover!(polls == 2, "checked status followed by a jam");
+    kani::cover!(step == 7, "complete diagnosis on handoff");
 }
 
 #[kani::proof]
@@ -262,36 +263,85 @@ fn reserved_unknown_diagnosis_status() {
     );
 }
 
-#[kani::proof]
-#[kani::unwind(12)]
-fn reserved_diagnosis_length() {
-    let length: u8 = kani::any();
-    kani::assume(length <= 64);
-    let (outcome, polls, paused, step) = run_reserved_diagnosis(0, jam_diagnosis(), length);
-    assert_eq!(polls, 2);
-    assert!(!paused);
-    assert_eq!(step, 7);
-    let expected = Err(match usize::from(length) {
-        actual @ 0..14 => RecheckError::InvalidSense(SenseError::Truncated {
-            expected: 14,
-            actual,
-        }),
-        18 => RecheckError::CheckCondition(Condition::PaperJam),
-        actual => RecheckError::InvalidSense(SenseError::InvalidLength {
-            additional: 10,
-            actual,
-        }),
-    });
-    kani::assert(
-        outcome == expected,
-        "The handoff must preserve the diagnosis length.",
-    );
-    kani::cover!(length == 13, "truncated diagnosis on handoff");
-    kani::cover!(length == 18, "complete diagnosis on handoff");
-    kani::cover!(length == 64, "extra bytes after a diagnosis");
+macro_rules! diagnosis_length_proof {
+    ($name:ident, $length:expr, $expected:expr, $message:literal, $cover:literal) => {
+        #[kani::proof]
+        #[kani::unwind(12)]
+        fn $name() {
+            let (outcome, polls, paused, step) =
+                run_reserved_diagnosis(0, jam_diagnosis(), $length);
+            assert_eq!(polls, 2);
+            assert!(!paused);
+            assert_eq!(step, 7);
+            kani::assert(outcome == Err($expected), $message);
+            kani::cover!(step == 7, $cover);
+        }
+    };
 }
 
-// The decoder proof varies all raw bytes and the six reserved proofs cover the channel.
+diagnosis_length_proof!(
+    reserved_empty_diagnosis_length,
+    0,
+    RecheckError::InvalidSense(SenseError::Truncated {
+        expected: 14,
+        actual: 0,
+    }),
+    "The handoff must preserve an empty diagnosis.",
+    "empty diagnosis on handoff"
+);
+diagnosis_length_proof!(
+    reserved_last_truncated_diagnosis_length,
+    13,
+    RecheckError::InvalidSense(SenseError::Truncated {
+        expected: 14,
+        actual: 13,
+    }),
+    "The handoff must preserve the longest truncated diagnosis.",
+    "truncated diagnosis on handoff"
+);
+diagnosis_length_proof!(
+    reserved_shortest_invalid_diagnosis_length,
+    14,
+    RecheckError::InvalidSense(SenseError::InvalidLength {
+        additional: 10,
+        actual: 14,
+    }),
+    "The handoff must preserve the shortest invalid diagnosis length.",
+    "shortest invalid diagnosis on handoff"
+);
+diagnosis_length_proof!(
+    reserved_last_incomplete_diagnosis_length,
+    17,
+    RecheckError::InvalidSense(SenseError::InvalidLength {
+        additional: 10,
+        actual: 17,
+    }),
+    "The handoff must preserve the last incomplete diagnosis length.",
+    "last incomplete diagnosis on handoff"
+);
+diagnosis_length_proof!(
+    reserved_first_extra_diagnosis_length,
+    19,
+    RecheckError::InvalidSense(SenseError::InvalidLength {
+        additional: 10,
+        actual: 19,
+    }),
+    "The handoff must preserve the first extra diagnosis byte.",
+    "first extra diagnosis byte"
+);
+diagnosis_length_proof!(
+    reserved_full_diagnosis_length,
+    64,
+    RecheckError::InvalidSense(SenseError::InvalidLength {
+        additional: 10,
+        actual: 64,
+    }),
+    "The handoff must preserve the full diagnosis buffer length.",
+    "extra bytes after a diagnosis"
+);
+
+// The channel proof preserves every declared transport length through the returned slice.
+// The decoder proof varies all raw bytes and the eleven reserved proofs cover the handoff.
 // Preserve every decoded condition and error at the typed boundary between them.
 #[kani::proof]
 fn diagnosis_result() {

@@ -238,7 +238,10 @@ const PROOFS: &[Proof] = &[
     ),
     Proof::network(
         "session::handoff::reserved_good_diagnosis_status",
-        &["checked status followed by a jam"],
+        &[
+            "checked status followed by a jam",
+            "complete diagnosis on handoff",
+        ],
     ),
     Proof::network(
         "session::handoff::reserved_checked_diagnosis_status",
@@ -253,12 +256,28 @@ const PROOFS: &[Proof] = &[
         &["unknown diagnosis status preserves upper bits"],
     ),
     Proof::network(
-        "session::handoff::reserved_diagnosis_length",
-        &[
-            "truncated diagnosis on handoff",
-            "complete diagnosis on handoff",
-            "extra bytes after a diagnosis",
-        ],
+        "session::handoff::reserved_empty_diagnosis_length",
+        &["empty diagnosis on handoff"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_last_truncated_diagnosis_length",
+        &["truncated diagnosis on handoff"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_shortest_invalid_diagnosis_length",
+        &["shortest invalid diagnosis on handoff"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_last_incomplete_diagnosis_length",
+        &["last incomplete diagnosis on handoff"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_first_extra_diagnosis_length",
+        &["first extra diagnosis byte"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_full_diagnosis_length",
+        &["extra bytes after a diagnosis"],
     ),
     Proof::network(
         "session::handoff::diagnosis_result",
