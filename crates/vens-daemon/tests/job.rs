@@ -355,9 +355,18 @@ fn diagnosed_handoff<C: Clock>(
     busy_sense: usize,
     qualifier: u8,
 ) -> Option<Vec<JobEvent>> {
+    let diagnosis = changed(ONE_SHEET, ONE_SHEET_LAST_SENSE, QUALIFIER, &[qualifier]);
+    handoff_with_reply(clock, busy_status, busy_sense, &diagnosis)
+}
+
+fn handoff_with_reply<C: Clock>(
+    clock: impl FnMut() -> C,
+    busy_status: usize,
+    busy_sense: usize,
+    diagnosis: &[Event],
+) -> Option<Vec<JobEvent>> {
     let recorded = events(ONE_SHEET);
     let checked = changed(ONE_SHEET, 5, 12, &2_u32.to_be_bytes());
-    let diagnosis = changed(ONE_SHEET, ONE_SHEET_LAST_SENSE, QUALIFIER, &[qualifier]);
     let mut script = recorded.get(..=RESERVE_REPLY)?.to_vec();
     let busy = changed(ONE_SHEET, 5, 12, &8_u32.to_be_bytes());
     for _ in 0..busy_status {
@@ -522,6 +531,34 @@ fn a_cover_warning_during_handoff_uses_the_sane_airscan_feeder_state() {
                 && status.to_string().contains("<scan:AdfState>ScannerAdfDoorOpen</scan:AdfState>")),
         "{events:?} {response:?}"
     );
+}
+
+#[test]
+fn an_unusable_diagnosis_releases_the_scanner_without_reporting_contention() {
+    let now = AtomicU64::new(0);
+    for (reply, cause) in [
+        (
+            changed(ONE_SHEET, 95, 12, &2_u32.to_be_bytes()),
+            "SenseRefused(CheckCondition)",
+        ),
+        (
+            changed(ONE_SHEET, 95, 12, &0x10008_u32.to_be_bytes()),
+            "SenseRefused(Unrecognized(65544))",
+        ),
+        (
+            changed(ONE_SHEET, ONE_SHEET_LAST_SENSE, 0, &[0x71]),
+            "InvalidSense(UnsupportedResponse",
+        ),
+    ] {
+        let result = handoff_with_reply(|| Manual(&now), 0, 0, &reply);
+        assert!(
+            matches!(result.as_deref(),
+                Some([JobEvent::Refused { refusal: Refusal::Unreachable, detail }])
+                    if detail.contains(cause) && detail.contains("Ok(())")
+            ),
+            "{result:?}"
+        );
+    }
 }
 
 #[test]
