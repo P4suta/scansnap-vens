@@ -213,6 +213,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "rules::proofs::rule_selection",
         ),
         (
+            "registration_partition",
+            "scan-specification",
+            "rules::proofs::registration_partition",
+        ),
+        (
             "read_partition",
             "scan-specification",
             "rules::proofs::read_partition",

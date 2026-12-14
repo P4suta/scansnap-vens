@@ -46,6 +46,24 @@ pub(super) fn preflight(length: usize, feed: u8, chute: u8) -> [(bool, Feed); 4]
     ]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Registration {
+    Short,
+    Missing,
+    Host([u8; 8]),
+}
+
+// Sections 2.1 and 3.6 place the registered identifier in a complete 48-byte C2 body.
+pub(super) fn registration(length: usize, id: [u8; 8]) -> [(bool, Registration); 3] {
+    let complete = length >= 48;
+    let missing = id == [u8::MAX; 8];
+    [
+        (!complete, Registration::Short),
+        (complete && missing, Registration::Missing),
+        (complete && !missing, Registration::Host(id)),
+    ]
+}
+
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub(super) struct Position {

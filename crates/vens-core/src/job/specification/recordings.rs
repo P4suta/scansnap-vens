@@ -7,8 +7,8 @@ use std::{format, string::String, vec::Vec};
 use super::requests::{Operation, decode};
 use super::station::Station;
 use super::{
-    End, Feed, Finding, Height, Origin, Position, Read, Recovery, Reply, Sense, diagnose,
-    dimensions, end, preflight, read, recover, unique,
+    End, Feed, Finding, Height, Origin, Position, Read, Recovery, Registration, Reply, Sense,
+    diagnose, dimensions, end, preflight, read, recover, registration, unique,
 };
 
 const EMPTY: &str = include_str!("../../../../../fixtures/emulator/traces/empty-chute.trace");
@@ -146,12 +146,16 @@ impl Recording<'_> {
             unique(preflight(status.data.len(), *feed, *chute)),
             Ok(expected),
         )?;
-        let id = status
+        let id = *status
             .data
             .get(32..40)
             .and_then(<[u8]>::first_chunk)
             .ok_or("missing registration")?;
-        Ok(*id)
+        match unique(registration(status.data.len(), id)) {
+            Ok(Registration::Host(id)) => Ok(id),
+            Ok(Registration::Missing) => Err(String::from("no registered host")),
+            Ok(Registration::Short) | Err(_) => Err(String::from("incomplete registration")),
+        }
     }
 
     fn diagnosis(&mut self, expected: Finding) -> Check<()> {
@@ -274,9 +278,6 @@ fn recorded_scan(source: &str, sheets: &[(u8, u32)]) -> Check<()> {
         Feed::Chute
     };
     let registered = recording.paper(expected)?;
-    if registered == [255; 8] {
-        return Err(String::from("no registered host"));
-    }
     let reserve = HOST.reserve(registered, 55_265, [7, 234, 1, 1, 0, 0, 0]);
     compare(
         recording.packet("control >")?.as_slice(),

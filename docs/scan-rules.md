@@ -39,6 +39,7 @@ The exit sensor alone can't establish that a sheet is present.
 
 The eight bytes at status offset 32 identify the registered host.
 Eight `FF` bytes mean that no ID is available.
+The independent registration rule treats every other 64-bit value as a present ID and requires the complete 48-byte status body.
 The bridge reports a missing registration both on first contact and on a held reservation.
 The ID at discovery offset 124 identifies the last host to reserve the scanner and can differ from the registered ID.
 [Section 7.3](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L565-L572) permits a status request before reservation but reports that a sense request closes the connection.

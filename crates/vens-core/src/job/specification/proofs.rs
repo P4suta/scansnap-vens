@@ -72,6 +72,52 @@ fn preflight_partition() {
 }
 
 #[kani::proof]
+#[kani::unwind(11)]
+fn registration_partition() {
+    use super::specification::{Registration, registration, station::Station};
+
+    let length: usize = kani::any();
+    let id: [u8; 8] = kani::any();
+    let Ok(choice) = unique(registration(length, id)) else {
+        panic!("registration rules must be exhaustive and disjoint");
+    };
+    let word = u64::from_be_bytes(id);
+    assert_eq!(choice == Registration::Short, length < 48);
+    kani::assert(
+        (choice == Registration::Missing) == (length >= 48 && word == u64::MAX),
+        "Only all eight FF bytes mean no registered host.",
+    );
+    if let Registration::Host(registered) = choice {
+        kani::assert(
+            length >= 48 && word != u64::MAX && registered == id,
+            "A present registration must preserve all 64 bits.",
+        );
+        let station = Station {
+            mac: kani::any(),
+            address: kani::any(),
+        };
+        let reservation = station.reserve(registered, kani::any(), kani::any());
+        kani::assert(
+            reservation[108..116] == id,
+            "The reservation must carry the exact registered identifier.",
+        );
+    }
+    kani::cover!(
+        length == 47 && word != u64::MAX,
+        "registration requires complete status"
+    );
+    kani::cover!(
+        length == 48 && word == u64::MAX,
+        "all registration bits set"
+    );
+    kani::cover!(
+        length == 64 && word == u64::MAX - 1,
+        "one clear registration bit"
+    );
+    kani::cover!(length == 48 && word == 0, "zero registration is present");
+}
+
+#[kani::proof]
 #[kani::unwind(5)]
 fn height_partition() {
     use super::specification::{Height, dimensions};

@@ -171,6 +171,15 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::proofs::registration_partition",
+        &[
+            "registration requires complete status",
+            "all registration bits set",
+            "one clear registration bit",
+            "zero registration is present",
+        ],
+    ),
+    Proof::specification(
         "rules::proofs::height_partition",
         &[
             "no lines",

@@ -1,6 +1,6 @@
 use super::{
-    End, Finding, Origin, Position, Read, Recovery, Reply, Sense, Violation, diagnose, end, read,
-    recover, unique,
+    End, Finding, Origin, Position, Read, Recovery, Registration, Reply, Sense, Violation,
+    diagnose, end, read, recover, registration, unique,
 };
 
 const FRONT: Position = Position {
@@ -22,6 +22,19 @@ const END_OF_SIDE: Sense = Sense {
     code: 0,
     qualifier: 0,
 };
+
+#[test]
+fn only_all_ff_bytes_mean_that_no_host_is_registered() {
+    assert_eq!(
+        unique(registration(48, [u8::MAX; 8])),
+        Ok(Registration::Missing)
+    );
+    assert_eq!(unique(registration(47, [0; 8])), Ok(Registration::Short));
+    for bit in 0..64 {
+        let id = (u64::MAX ^ 1_u64.rotate_left(bit)).to_be_bytes();
+        assert_eq!(unique(registration(48, id)), Ok(Registration::Host(id)));
+    }
+}
 
 #[test]
 fn feeder_notices_require_current_sense_and_an_exact_vendor_code() {
