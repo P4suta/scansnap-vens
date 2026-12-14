@@ -232,14 +232,32 @@ const PROOFS: &[Proof] = &[
             "expired before a reserved status",
             "expired after a checked status",
             "first status retry needs a live reservation",
-            "first diagnosis retry needs a live reservation",
             "paper available on a held reservation",
-            "checked status followed by a jam",
-            "truncated diagnosis on handoff",
-            "extra bytes after a diagnosis",
-            "failed diagnosis without recursion",
             "unknown status on a held reservation",
-            "unknown diagnosis status preserves upper bits",
+        ],
+    ),
+    Proof::network(
+        "session::handoff::reserved_good_diagnosis_status",
+        &["checked status followed by a jam"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_checked_diagnosis_status",
+        &["failed diagnosis without recursion"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_busy_diagnosis_status",
+        &["first diagnosis retry needs a live reservation"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_unknown_diagnosis_status",
+        &["unknown diagnosis status preserves upper bits"],
+    ),
+    Proof::network(
+        "session::handoff::reserved_diagnosis_length",
+        &[
+            "truncated diagnosis on handoff",
+            "complete diagnosis on handoff",
+            "extra bytes after a diagnosis",
         ],
     ),
     Proof::network(

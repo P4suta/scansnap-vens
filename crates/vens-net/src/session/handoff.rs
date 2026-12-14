@@ -63,15 +63,14 @@ impl Stream for Peer<'_> {
 #[kani::unwind(12)]
 fn reserved_status() {
     let status: u32 = kani::any();
-    let sense: u32 = kani::any();
+    let live: bool = kani::any();
+    let renewed: bool = kani::any();
     let mut diagnosis = [0; 64];
     diagnosis[0] = 0x70;
     diagnosis[2] = 3;
     diagnosis[7] = 10;
     diagnosis[12] = 0x80;
     diagnosis[13] = 1;
-    let length: u8 = kani::any();
-    kani::assume(length <= 64);
     let mac = MacAddress::new(kani::any());
     let address = Ipv4Address::new(kani::any());
     let allowed = Cell::new(false);
@@ -80,16 +79,14 @@ fn reserved_status() {
         address,
         allowed: &allowed,
         status,
-        sense,
+        sense: 2,
         diagnosis,
-        length,
+        length: 18,
         step: 0,
     };
     let Ok(mut channel) = CommandChannel::open(peer, mac, address) else {
         panic!("command greeting refused")
     };
-    let live: bool = kani::any();
-    let renewed: bool = kani::any();
     let mut polls = 0_u8;
     let mut paused = false;
     let outcome = super::recheck(&Reserved { mac }, &mut channel, |pause| {
@@ -98,11 +95,11 @@ fn reserved_status() {
         let send = match (polls, pause) {
             (1, None) => live,
             (2, None) => renewed,
-            (2 | 3, Some(Pause::Busy)) => {
+            (2, Some(Pause::Busy)) => {
                 paused = true;
                 false
             }
-            _ => panic!("unexpected handoff poll"),
+            _ => panic!("unexpected status poll"),
         };
         allowed.set(send);
         send
@@ -111,7 +108,7 @@ fn reserved_status() {
     let asks = action == Some(Handoff::RequestSense);
     let answered = asks && renewed;
     let final_action = if asks {
-        Inquiry::Sense.decide(renewed, sense, 0)
+        Inquiry::Sense.decide(renewed, 2, 0)
     } else {
         action
     };
@@ -131,64 +128,170 @@ fn reserved_status() {
         Some(Handoff::Refuse) if !asks => Err(RecheckError::Status(PrepareError::StatusRefused(
             ScsiStatus::Unrecognized(status),
         ))),
-        Some(Handoff::Refuse) if sense == 2 => {
-            Err(RecheckError::SenseRefused(ScsiStatus::CheckCondition))
-        }
-        Some(Handoff::Refuse) if sense != 0 => {
-            Err(RecheckError::SenseRefused(ScsiStatus::Unrecognized(sense)))
-        }
-        Some(Handoff::Refuse) => Err(match usize::from(length) {
-            actual @ 0..14 => RecheckError::InvalidSense(SenseError::Truncated {
-                expected: 14,
-                actual,
-            }),
-            18 => RecheckError::CheckCondition(Condition::PaperJam),
-            actual => RecheckError::InvalidSense(SenseError::InvalidLength {
-                additional: 10,
-                actual,
-            }),
-        }),
-        _ => panic!("diagnosis must end the handoff"),
+        Some(Handoff::Refuse) => Err(RecheckError::SenseRefused(ScsiStatus::CheckCondition)),
+        _ => panic!("status decision must end the handoff"),
     };
     kani::assert(
         outcome == expected,
-        "The handoff must preserve the status or the exact diagnosis from the wire.",
+        "The handoff must preserve the first status decision.",
     );
     kani::cover!(!live && status == 2, "expired before a reserved status");
     kani::cover!(asks && !renewed, "expired after a checked status");
     kani::cover!(
-        paused && !asks,
+        paused && status == 8,
         "first status retry needs a live reservation"
     );
-    kani::cover!(
-        paused && asks,
-        "first diagnosis retry needs a live reservation"
-    );
     kani::cover!(outcome.is_ok(), "paper available on a held reservation");
-    kani::cover!(
-        answered && sense == 0 && length == 18,
-        "checked status followed by a jam"
-    );
-    kani::cover!(
-        answered && sense == 0 && length == 13,
-        "truncated diagnosis on handoff"
-    );
-    kani::cover!(
-        answered && sense == 0 && length == 64,
-        "extra bytes after a diagnosis"
-    );
-    kani::cover!(answered && sense == 2, "failed diagnosis without recursion");
     kani::cover!(
         live && status == 0x10002,
         "unknown status on a held reservation"
     );
+}
+
+#[cfg_attr(kani, inline(always))]
+fn jam_diagnosis() -> [u8; 64] {
+    let mut diagnosis = [0; 64];
+    diagnosis[0] = 0x70;
+    diagnosis[2] = 3;
+    diagnosis[7] = 10;
+    diagnosis[12] = 0x80;
+    diagnosis[13] = 1;
+    diagnosis
+}
+
+#[cfg_attr(kani, inline(always))]
+fn run_reserved_diagnosis(
+    sense: u32,
+    diagnosis: [u8; 64],
+    length: u8,
+) -> (Result<Prepared, RecheckError<()>>, u8, bool, u8) {
+    let mac = MacAddress::new([0; 6]);
+    let address = Ipv4Address::new([0; 4]);
+    let allowed = Cell::new(false);
+    let peer = Peer {
+        mac,
+        address,
+        allowed: &allowed,
+        status: 2,
+        sense,
+        diagnosis,
+        length,
+        step: 0,
+    };
+    let Ok(mut channel) = CommandChannel::open(peer, mac, address) else {
+        panic!("command greeting refused")
+    };
+    let mut polls = 0_u8;
+    let mut paused = false;
+    let outcome = super::recheck(&Reserved { mac }, &mut channel, |pause| {
+        assert!(!allowed.get() && !paused);
+        polls += 1;
+        let send = match (polls, pause) {
+            (1 | 2, None) => true,
+            (3, Some(Pause::Busy)) => {
+                paused = true;
+                false
+            }
+            _ => panic!("unexpected diagnosis poll"),
+        };
+        allowed.set(send);
+        send
+    });
+    assert!(!allowed.get());
+    (outcome, polls, paused, channel.into_stream().step)
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn reserved_good_diagnosis_status() {
+    let (outcome, polls, paused, step) = run_reserved_diagnosis(0, jam_diagnosis(), 18);
+    assert_eq!(polls, 2);
+    assert!(!paused);
+    assert_eq!(step, 7);
+    kani::assert(
+        outcome == Err(RecheckError::CheckCondition(Condition::PaperJam)),
+        "A good diagnosis status must decode the diagnosis.",
+    );
+    kani::cover!(polls == 2, "checked status followed by a jam");
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn reserved_checked_diagnosis_status() {
+    let (outcome, polls, paused, step) = run_reserved_diagnosis(2, jam_diagnosis(), 18);
+    assert_eq!(polls, 2);
+    assert!(!paused);
+    assert_eq!(step, 7);
+    kani::assert(
+        outcome == Err(RecheckError::SenseRefused(ScsiStatus::CheckCondition)),
+        "A checked diagnosis command must refuse without recursion.",
+    );
+    kani::cover!(polls == 2, "failed diagnosis without recursion");
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn reserved_busy_diagnosis_status() {
+    let (outcome, polls, paused, step) = run_reserved_diagnosis(8, jam_diagnosis(), 18);
+    assert_eq!(polls, 3);
+    assert!(paused);
+    assert_eq!(step, 7);
+    kani::assert(
+        outcome == Err(RecheckError::Expired),
+        "A busy diagnosis command must recheck the reservation before retrying.",
+    );
+    kani::cover!(paused, "first diagnosis retry needs a live reservation");
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn reserved_unknown_diagnosis_status() {
+    let sense: u32 = kani::any();
+    kani::assume(!matches!(sense, 0 | 2 | 8));
+    let (outcome, polls, paused, step) = run_reserved_diagnosis(sense, jam_diagnosis(), 18);
+    assert_eq!(polls, 2);
+    assert!(!paused);
+    assert_eq!(step, 7);
+    kani::assert(
+        outcome == Err(RecheckError::SenseRefused(ScsiStatus::Unrecognized(sense))),
+        "The handoff must preserve every bit of an unknown diagnosis status.",
+    );
     kani::cover!(
-        answered && sense == 0x10008,
+        sense == 0x10008,
         "unknown diagnosis status preserves upper bits"
     );
 }
 
-// The decoder proof varies all raw bytes and reserved_status covers the channel.
+#[kani::proof]
+#[kani::unwind(12)]
+fn reserved_diagnosis_length() {
+    let length: u8 = kani::any();
+    kani::assume(length <= 64);
+    let (outcome, polls, paused, step) = run_reserved_diagnosis(0, jam_diagnosis(), length);
+    assert_eq!(polls, 2);
+    assert!(!paused);
+    assert_eq!(step, 7);
+    let expected = Err(match usize::from(length) {
+        actual @ 0..14 => RecheckError::InvalidSense(SenseError::Truncated {
+            expected: 14,
+            actual,
+        }),
+        18 => RecheckError::CheckCondition(Condition::PaperJam),
+        actual => RecheckError::InvalidSense(SenseError::InvalidLength {
+            additional: 10,
+            actual,
+        }),
+    });
+    kani::assert(
+        outcome == expected,
+        "The handoff must preserve the diagnosis length.",
+    );
+    kani::cover!(length == 13, "truncated diagnosis on handoff");
+    kani::cover!(length == 18, "complete diagnosis on handoff");
+    kani::cover!(length == 64, "extra bytes after a diagnosis");
+}
+
+// The decoder proof varies all raw bytes and the six reserved proofs cover the channel.
 // Preserve every decoded condition and error at the typed boundary between them.
 #[kani::proof]
 fn diagnosis_result() {
