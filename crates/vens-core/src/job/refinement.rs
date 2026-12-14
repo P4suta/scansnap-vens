@@ -536,13 +536,16 @@ fn sense_interpretation() {
     let Ok(expected) = unique(specification::diagnose(observation)) else {
         panic!("invalid sense specification");
     };
-    let actual = finding(super::sense::decode(&bytes[..size]));
+    let decoded = super::sense::decode(&bytes[..size]);
+    let actual = finding(decoded);
     assert_eq!(actual, expected);
     kani::cover!(actual == Finding::Boundary, "end classification");
     kani::cover!(actual == Finding::Empty, "exhaustion classification");
     kani::cover!(actual == Finding::Pending, "temporary classification");
     kani::cover!(
-        actual == Finding::Fault && bytes[13] == 7,
+        actual == Finding::Fault
+            && (bytes[2] & 15, bytes[12], bytes[13]) == (3, 0x80, 7)
+            && decoded == Ok(super::Condition::DoubleFeed),
         "multi-feed indication"
     );
     kani::cover!(
