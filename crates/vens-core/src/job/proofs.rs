@@ -986,7 +986,11 @@ fn side_completion() {
         "last front chunk before back"
     );
     kani::cover!(
-        side == Side::Back && height == 65535 && sheets == 1,
+        side == Side::Back
+            && height == 65535
+            && index == 0
+            && request.job.sheets == 0
+            && next.job.sheets == 1,
         "first sheet fully delivered"
     );
     kani::cover!(
