@@ -169,6 +169,10 @@ The [dependency check](../verification/scan/tests/isolation.rs) rejects runtime,
 The [recording tests](../crates/vens-core/src/job/specification/recordings.rs) decode the redacted bytes independently.
 They check the same redacted addresses, time, and trigger port across all three recordings.
 Tests change one fact at a time, such as the page number, the sequence number, or the measured height.
+Run `mise x -- cargo test --locked --release -p scan-specification --lib -- --include-ignored` for 66,214 [single changes to the recordings](../crates/vens-core/src/job/specification/recordings.rs).
+Each replay flips one outgoing bit, flips one bit in a reply's result or command status, or substitutes one page or sequence byte.
+The identifier checks try every other value even on temporary replies with a prefix but no image data.
+The counts exclude the bytes that the scanner sends with a busy response.
 The [request rules](../crates/vens-core/src/job/specification/requests.rs) interpret both the recorded requests and the commands that the driver encodes.
 Two accepted settings payloads for the same setup command must agree in every byte.
 The [command proofs](../crates/vens-core/src/job/specification/frames.rs) compare the decoded operation with the byte layout required for each of ten operations.

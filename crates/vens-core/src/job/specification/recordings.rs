@@ -440,6 +440,69 @@ fn top_chute_commands_cannot_use_another_profile_or_transfer_length() {
     }
 }
 
+// Flip one bit at a time in every request and in the result and status words of TCP replies.
+// For image replies with a prefix, try every other page and sequence byte, including on empty reads.
+fn substitutions(capture: &str, sheets: &[(u8, u32)]) -> Check<(usize, usize, usize)> {
+    recorded_scan(capture, sheets)?;
+    let mut changed = String::from(capture);
+    let (mut requests, mut statuses, mut identifiers) = (0_usize, 0_usize, 0_usize);
+    let mut line_start = 0_usize;
+    for (index, line) in capture.split_inclusive('\n').enumerate() {
+        let (label, hex) = line.trim_end().rsplit_once(' ').ok_or("missing payload")?;
+        let bytes = Recording::bytes(hex)?;
+        let start = line_start.saturating_add(label.len()).saturating_add(1);
+        let sent = label.ends_with('>');
+        let status = match (label, bytes.len()) {
+            ("command <", 40) => 8..16,
+            ("command <", 16) | ("control <", 16 | 20) => 8..12,
+            _ => 0..0,
+        };
+        let image =
+            label == "command <" && matches!(bytes.as_slice(), [_, _] | [_, _, 0xff, 0xd8, ..]);
+        for (offset, &byte) in bytes.iter().enumerate() {
+            let from = start.saturating_add(offset.saturating_mul(2));
+            let field = from..from.saturating_add(2);
+            let mut reject = |other: u8| -> Check<()> {
+                let original = capture.get(field.clone()).ok_or("missing byte")?;
+                changed.replace_range(field.clone(), &format!("{other:02x}"));
+                if recorded_scan(&changed, sheets).is_ok() {
+                    let number = index.saturating_add(1);
+                    return Err(format!(
+                        "accepted {label} on line {number} at byte {offset} with {original} changed to {other:02x}"
+                    ));
+                }
+                changed.replace_range(field.clone(), original);
+                Ok(())
+            };
+            if sent || status.contains(&offset) {
+                let counter = if sent { &mut requests } else { &mut statuses };
+                for bit in 0..8 {
+                    reject(byte ^ (1 << bit))?;
+                    *counter = counter.saturating_add(1);
+                }
+            } else if image && offset < 2 {
+                for other in u8::MIN..=u8::MAX {
+                    if other != byte {
+                        reject(other)?;
+                        identifiers = identifiers.saturating_add(1);
+                    }
+                }
+            }
+        }
+        line_start = line_start.saturating_add(line.len());
+    }
+    compare(changed.as_str(), capture)?;
+    Ok((requests, statuses, identifiers))
+}
+
+#[test]
+#[ignore = "Run all 66,214 substitutions in the local verification container."]
+fn recorded_requests_status_words_and_image_ids_reject_substitutions() {
+    assert_eq!(substitutions(EMPTY, &[]), Ok((5248, 448, 0)));
+    assert_eq!(substitutions(ONE, &[(1, 3648)]), Ok((18_880, 2176, 1530)));
+    assert_eq!(substitutions(THREE, STACK), Ok((29_376, 3456, 5100)));
+}
+
 #[test]
 fn a_plausible_substitution_in_the_recording_breaks_the_agreement() {
     for (recorded, changed) in [
