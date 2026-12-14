@@ -152,21 +152,32 @@ pub fn reserve<T: Stream>(
     Ok(Reserved { mac: host.mac })
 }
 
-fn retry_busy<P>(
+fn run_attempts<T>(
     ready: &mut impl FnMut(Option<Pause>) -> bool,
-    mut send: impl FnMut() -> Result<Prepared, RecheckError<P>>,
-) -> Result<Prepared, RecheckError<P>> {
+    mut send: impl FnMut() -> T,
+    busy: impl Fn(&T) -> bool,
+) -> Option<T> {
     let mut retries = 0_u8;
     loop {
         if !ready((retries != 0).then_some(Pause::Busy)) {
-            return Err(RecheckError::Expired);
+            return None;
         }
         let response = send();
-        if retries == BUSY_RETRIES || !response.as_ref().is_err_and(RecheckError::is_busy) {
-            return response;
+        if retries == BUSY_RETRIES || !busy(&response) {
+            return Some(response);
         }
         retries = retries.saturating_add(1);
     }
+}
+
+fn retry_busy<P>(
+    ready: &mut impl FnMut(Option<Pause>) -> bool,
+    send: impl FnMut() -> Result<Prepared, RecheckError<P>>,
+) -> Result<Prepared, RecheckError<P>> {
+    run_attempts(ready, send, |reply| {
+        reply.as_ref().is_err_and(RecheckError::is_busy)
+    })
+    .unwrap_or(Err(RecheckError::Expired))
 }
 
 // Section 7.3 permits diagnosis only while the host holds the reservation.
