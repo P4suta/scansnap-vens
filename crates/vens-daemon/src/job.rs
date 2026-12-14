@@ -97,6 +97,7 @@ fn ending<E: Debug>(run: JobRun<E, JpegError>) -> (Ending, Option<String>) {
         Err(JobFailure::Scan { failure, release }) => {
             let fault = match failure {
                 ScanError::Job(JobError::Condition(Condition::PaperJam)) => Fault::Jam,
+                ScanError::Job(JobError::Condition(Condition::CoverOpen)) => Fault::CoverOpen,
                 ScanError::Job(JobError::Condition(Condition::DoubleFeed)) => Fault::DoubleFeed,
                 ScanError::Channel(_) | ScanError::Sink(_) | ScanError::Job(_) => Fault::Scanner,
             };
