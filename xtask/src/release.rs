@@ -1,4 +1,4 @@
-use std::{fmt, fs, io};
+use std::{borrow::Cow, fmt, fs, io};
 
 const CONFIG_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../release-plz.toml");
 const CHANGELOG_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../CHANGELOG.md");
@@ -50,8 +50,17 @@ fn configured_body(config: &str) -> Result<&str, PolicyError> {
         .ok_or(PolicyError::TemplateBoundary)
 }
 
+fn normalized(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 fn validate_config(config: &str) -> Result<(), PolicyError> {
-    let body = configured_body(config)?;
+    let config = normalized(config);
+    let body = configured_body(config.as_ref())?;
     if body
         .strip_prefix('\n')
         .is_some_and(|body| body.starts_with(TEMPLATE_HEADING))
@@ -63,6 +72,7 @@ fn validate_config(config: &str) -> Result<(), PolicyError> {
 }
 
 fn validate_changelog(changelog: &str) -> Result<(), PolicyError> {
+    let changelog = normalized(changelog);
     let mut previous = None;
     let mut releases = 0_usize;
     for (index, line) in changelog.lines().enumerate() {
@@ -70,8 +80,8 @@ fn validate_changelog(changelog: &str) -> Result<(), PolicyError> {
         if index == 0 && line != "# Changelog" {
             return Err(PolicyError::ChangelogBoundary { line: line_number });
         }
-        if line.starts_with(RELEASE_HEADING) {
-            if previous != Some("") {
+        if line.contains(RELEASE_HEADING) {
+            if !line.starts_with(RELEASE_HEADING) || previous != Some("") {
                 return Err(PolicyError::ChangelogBoundary { line: line_number });
             }
             releases = releases.saturating_add(1);
@@ -131,6 +141,14 @@ mod tests {
     }
 
     #[test]
+    fn crlf_documents_have_the_same_boundaries_as_lf_documents() {
+        let config = "[changelog]\r\nbody = '''\r\n\r\n## [{{ version }}]\r\n'''\r\n";
+        let changelog = "# Changelog\r\n\r\n## [0.1.2] - 2026-12-15\r\n";
+        assert_eq!(validate_config(config), Ok(()));
+        assert_eq!(validate_changelog(changelog), Ok(()));
+    }
+
+    #[test]
     fn absent_and_duplicate_templates_are_rejected() {
         assert_eq!(
             validate_config("[changelog]\n"),
@@ -171,6 +189,15 @@ mod tests {
         assert_eq!(
             validate_changelog(changelog),
             Err(PolicyError::ChangelogBoundary { line: 5 })
+        );
+    }
+
+    #[test]
+    fn a_release_heading_joined_to_later_content_is_rejected() {
+        let changelog = "# Changelog\n\n## [0.1.2] - 2026-12-15\nFixed.## [0.1.1] - 2026-11-19\n";
+        assert_eq!(
+            validate_changelog(changelog),
+            Err(PolicyError::ChangelogBoundary { line: 4 })
         );
     }
 
