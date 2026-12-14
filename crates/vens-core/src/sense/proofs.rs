@@ -1,11 +1,21 @@
+extern crate alloc;
+
 use super::{Condition, SenseError, decode};
 
-#[kani::proof]
-#[kani::unwind(3)]
-fn sense_conditions() {
-    let bytes: [u8; 19] = kani::any();
+// Vary every byte in the handoff buffer and every length in the larger scan buffer.
+pub(crate) fn reply() -> (alloc::vec::Vec<u8>, usize) {
+    let prefix: [u8; 64] = kani::any();
     let length: usize = kani::any();
-    kani::assume(length <= bytes.len());
+    kani::assume(length <= 0x0030_0040);
+    let mut bytes = alloc::vec![0; length.max(prefix.len())];
+    bytes[..prefix.len()].copy_from_slice(&prefix);
+    (bytes, length)
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn sense_conditions() {
+    let (bytes, length) = reply();
     let actual = decode(&bytes[..length]);
     if length < 14 {
         assert_eq!(
@@ -32,18 +42,27 @@ fn sense_conditions() {
         (additional, length),
         (6, 14) | (7, 15) | (8, 16) | (9, 17) | (10..=244, 18)
     ) {
-        assert_eq!(
-            actual,
-            Err(SenseError::InvalidLength {
-                additional,
-                actual: length
-            })
+        kani::assert(
+            actual
+                == Err(SenseError::InvalidLength {
+                    additional,
+                    actual: length,
+                }),
+            "A diagnosis outside the declared or allocated length must report both lengths.",
         );
         kani::cover!(
             additional == 5 && length == 18,
             "qualifier outside declaration"
         );
         kani::cover!(additional == 10 && length == 17, "missing allocated byte");
+        kani::cover!(
+            additional == 56 && length == 64,
+            "declared beyond allocation"
+        );
+        kani::cover!(
+            additional == 10 && length == 274 && bytes[2] == 0x40,
+            "low byte aliases a complete diagnosis"
+        );
         kani::cover!(
             additional == 245 && length == 18,
             "sense exceeds standard limit"

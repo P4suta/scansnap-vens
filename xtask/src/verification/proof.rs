@@ -416,6 +416,7 @@ const PROOFS: &[Proof] = &[
             "temporary classification",
             "multi-feed indication",
             "malformed sense framing",
+            "low word aliases a complete diagnosis",
         ],
     ),
     Proof::core(
@@ -425,6 +426,7 @@ const PROOFS: &[Proof] = &[
             "recursive sense refused",
             "busy sense exhausted",
             "refusal despite diagnostic bytes",
+            "refusal with a full scan buffer",
         ],
     ),
     Proof::core(
@@ -437,6 +439,7 @@ const PROOFS: &[Proof] = &[
             "data contradicts empty feeder",
             "missing back",
             "short sense after read",
+            "oversized end of side after read",
         ],
     ),
     Proof::core(
@@ -584,6 +587,8 @@ const PROOFS: &[Proof] = &[
             "descriptor sense",
             "qualifier outside declaration",
             "missing allocated byte",
+            "declared beyond allocation",
+            "low byte aliases a complete diagnosis",
             "sense exceeds standard limit",
             "allocation limits returned bytes",
             "jam with end flag",

@@ -118,6 +118,21 @@ fn a_no_paper_qualifier_must_belong_to_the_declared_sense_data() {
 }
 
 #[test]
+fn excess_bytes_cannot_turn_a_diagnosis_into_the_end_of_a_side() {
+    let mut reply = sense(END_OF_MEDIUM, 0, 0).to_vec();
+    for actual in [64, 256 + LENGTH, 65_536 + LENGTH, 0x0030_0040] {
+        reply.resize(actual, 0);
+        assert_eq!(
+            decode(&reply),
+            Err(SenseError::InvalidLength {
+                additional: 10,
+                actual,
+            })
+        );
+    }
+}
+
+#[test]
 fn sense_data_shorter_than_the_qualifier_is_refused() {
     let data = sense(3, 0x80, 0x03);
     assert_eq!(

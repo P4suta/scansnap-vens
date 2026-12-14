@@ -69,6 +69,9 @@ The read and sheet proofs vary the wire position independently of the reported c
 They must reach the first front, the first back, and the following front with the count still at its limit.
 The command tests compare the proof inputs with two full cycles of the index for both sides and every sequence number.
 The job proofs check the feed sensors, registered host, final chunk, sense data, and page height before the next side or sheet.
+The [sense decoder](../crates/vens-core/src/sense/proofs.rs) and the job's response to a diagnosis after an image read use every reply length through 3,145,792 bytes.
+The first 64 bytes vary independently and the remaining bytes are zero.
+The decoder must reject a long reply even when its low byte or low word matches the 18-byte allocation.
 If a request for error details fails, the job sends an end command only after the scanner has accepted the start command.
 The end command starts with a fresh retry budget and retains any previous job error.
 After a rejected image with `CHECK CONDITION`, the host can request sense data, end the job, and request sense data about the end command.

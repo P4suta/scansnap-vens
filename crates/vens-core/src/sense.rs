@@ -1,5 +1,5 @@
 #[cfg(kani)]
-mod proofs;
+pub(crate) mod proofs;
 
 use crate::wire::field;
 

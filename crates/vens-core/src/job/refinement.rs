@@ -522,9 +522,7 @@ pub(super) fn finding(
 #[kani::unwind(7)]
 fn sense_interpretation() {
     use super::specification::{self, Finding, Sense, unique};
-    let bytes: [u8; 19] = kani::any();
-    let size: usize = kani::any();
-    kani::assume(size <= bytes.len());
+    let (bytes, size) = super::sense::proofs::reply();
     let observation = Sense {
         length: size,
         response: bytes[0],
@@ -552,6 +550,10 @@ fn sense_interpretation() {
         actual == Finding::Invalid && size >= 14,
         "malformed sense framing"
     );
+    kani::cover!(
+        actual == Finding::Invalid && size == 65_554 && bytes[0] == 0x70 && bytes[7] == 10,
+        "low word aliases a complete diagnosis"
+    );
 }
 
 #[kani::proof]
@@ -573,9 +575,7 @@ fn sense_refusal() {
     };
     sense.job.busy = kani::any();
     sense.job.no_data = kani::any();
-    let bytes: [u8; 19] = kani::any();
-    let size: usize = kani::any();
-    kani::assume(size <= bytes.len());
+    let (bytes, size) = super::sense::proofs::reply();
     let data = &bytes[..size];
     let status = kani::any();
     kani::assume(status != 0);
@@ -610,6 +610,7 @@ fn sense_refusal() {
         _ => {
             failed(next, JobError::Refused { status });
             kani::cover!(size == 18, "refusal despite diagnostic bytes");
+            kani::cover!(size == 0x0030_0040, "refusal with a full scan buffer");
         }
     }
 }
@@ -642,9 +643,7 @@ fn read_sense() {
         },
     };
     assert_eq!(sense.command().cdb().bytes(), &[3, 0, 0, 0, 18, 0]);
-    let bytes: [u8; 19] = kani::any();
-    let size: usize = kani::any();
-    kani::assume(size <= bytes.len());
+    let (bytes, size) = super::sense::proofs::reply();
     let data = &bytes[..size];
     let next = sense.replied(ScsiStatus::Good, data);
     progress(sense.job, next);
@@ -710,6 +709,10 @@ fn read_sense() {
                 "missing back"
             );
             kani::cover!(size == 13, "short sense after read");
+            kani::cover!(
+                size == 0x0030_0040 && bytes[0] == 0x70 && bytes[2] == 0x40 && bytes[7] == 10,
+                "oversized end of side after read"
+            );
         }
     }
 }
