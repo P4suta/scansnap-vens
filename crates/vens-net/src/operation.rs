@@ -26,7 +26,10 @@ use crate::{
     network::{Connection, Network},
     scan::{Clock, PageSink},
     search::{SearchError, search},
-    session::{Host, JobFailure, PrepareError, Prepared, Reserved, SessionError, prepare, reserve},
+    session::{
+        Host, JobFailure, PrepareError, Prepared, RecheckError, Reserved, SessionError, prepare,
+        recheck, reserve,
+    },
 };
 
 /// Identifies this host in every frame.
@@ -309,12 +312,13 @@ impl<N: Network> ReservedScanner<N> {
     }
 
     /// Reads the paper position after the scanner has spent time waiting.
+    /// A checked status requires sense data before release.
     ///
     /// # Errors
     ///
     /// Fails if the status request fails or the scanner reports no registered host.
-    pub fn prepare(&mut self) -> Result<Prepared, PrepareError<N::Error>> {
-        self.connected.prepare()
+    pub fn prepare(&mut self) -> Result<Prepared, RecheckError<N::Error>> {
+        recheck(&self.reserved, &mut self.connected.command)
     }
 
     /// Releases the scanner without starting a job.

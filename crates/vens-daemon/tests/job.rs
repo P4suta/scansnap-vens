@@ -313,6 +313,37 @@ fn a_refused_release_after_a_good_scan_keeps_the_pages_and_names_the_refusal() {
     );
 }
 
+// Sections 7.3 and 8.1 distinguish the first status command from a check after reservation.
+#[test]
+fn a_checked_status_on_a_button_reservation_reports_the_diagnosis_before_release() {
+    let result = (|| {
+        let recorded = events(ONE_SHEET);
+        let checked = changed(ONE_SHEET, 5, 12, &2_u32.to_be_bytes());
+        let jam = changed(ONE_SHEET, ONE_SHEET_LAST_SENSE, QUALIFIER, &[1]);
+        let script = [
+            recorded.get(..=RESERVE_REPLY)?,
+            checked.get(4..=STATUS_REPLY)?,
+            jam.get(94..=ONE_SHEET_LAST_SENSE)?,
+            recorded.get(99..=ONE_SHEET_RELEASE_REPLY)?,
+        ]
+        .concat();
+        let mut network = FixtureNetwork::new(script)?;
+        let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
+        let prepared = connected.prepare().ok()?;
+        let reserved = connected.reserve(prepared).ok()?;
+        let mut reports = Reports::default();
+        vens_daemon::job::run_reserved(reserved, &mut reports);
+        Some(reports.0)
+    })();
+    assert!(
+        matches!(result.as_deref(),
+            Some([JobEvent::Refused { refusal: Refusal::Unreachable, detail }])
+                if detail.contains("CheckCondition") && detail.contains("PaperJam") && detail.contains("Ok(())")
+        ),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn a_live_button_reservation_scans_for_the_waiting_client() {
     let result = (|| {

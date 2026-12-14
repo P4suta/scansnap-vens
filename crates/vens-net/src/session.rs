@@ -9,6 +9,7 @@ use vens_core::{
     control::{LocalTime, Release, Reserve, ReserveMode, UtcOffset},
     job::Summary,
     scan::Command,
+    sense::{self, Condition, SenseError},
     status::{HardwareStatus, PaperPath, StatusError},
 };
 
@@ -29,7 +30,7 @@ pub struct Host {
     pub time: LocalTime,
 }
 
-/// The registered host identifier and paper position that a status read finds before a reserve.
+/// The registered host identifier and paper position from a successful status read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prepared {
     host_id: HostId,
@@ -54,6 +55,16 @@ pub enum PrepareError<P> {
     StatusRefused(ScsiStatus),
     Status(StatusError),
     NotRegistered,
+}
+
+/// A failed status check on a held reservation, including any diagnosis.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecheckError<P> {
+    Status(PrepareError<P>),
+    CheckCondition(Condition),
+    SenseCommand(ChannelError<P>),
+    SenseRefused(ScsiStatus),
+    InvalidSense(SenseError),
 }
 
 /// The scanner held for this host until `scan` releases it.
@@ -127,6 +138,28 @@ pub fn reserve<T: Stream>(
         offset: UtcOffset::from_seconds(0),
     })?;
     Ok(Reserved { mac: host.mac })
+}
+
+// Section 7.3 permits diagnosis only while the host holds the reservation.
+pub(crate) fn recheck<S: Stream>(
+    _reservation: &Reserved,
+    command: &mut CommandChannel<S>,
+) -> Result<Prepared, RecheckError<S::Error>> {
+    match prepare(command) {
+        Err(PrepareError::StatusRefused(ScsiStatus::CheckCondition)) => {}
+        status => return status.map_err(RecheckError::Status),
+    }
+    let mut buffer = [0; STATUS_CAPACITY];
+    let reply = command
+        .execute(&Command::request_sense(), &mut buffer)
+        .map_err(RecheckError::SenseCommand)?;
+    if reply.status != ScsiStatus::Good {
+        return Err(RecheckError::SenseRefused(reply.status));
+    }
+    Err(match sense::decode(reply.data) {
+        Ok(condition) => RecheckError::CheckCondition(condition),
+        Err(error) => RecheckError::InvalidSense(error),
+    })
 }
 
 impl Reserved {

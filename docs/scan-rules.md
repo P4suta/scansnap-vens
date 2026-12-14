@@ -43,6 +43,10 @@ The ID at discovery offset 124 identifies the last host to reserve the scanner a
 [Section 7.3](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L565-L572) permits a status request before reservation but reports that a sense request closes the connection.
 If the scanner returns `CHECK CONDITION` on the first status request, the host reports the refusal without sending another command.
 After reservation, the same response to the same command requires `REQUEST SENSE`.
+The rule also applies when the button worker hands its reservation to an eSCL client.
+The bridge checks the paper path again before creating the job.
+On `CHECK CONDITION`, the bridge requests a diagnosis and releases the scanner without feeding a sheet.
+The job refusal includes the diagnosis or the reason it failed.
 
 [Sections 5.3 and 5.4](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L421-L469) distinguish normal scanning from registration and forced release.
 The host requests a 30-second reservation in mode 0, supplies the registered ID and trigger port, and uses Coordinated Universal Time with a zero offset.
