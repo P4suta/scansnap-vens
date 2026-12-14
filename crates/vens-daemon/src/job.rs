@@ -8,7 +8,7 @@ use vens_core::{
     sense::Condition,
     status::PaperPath,
 };
-use vens_escl::bridge::{Ending, Fault, Refusal, Side};
+use vens_escl::bridge::{Ending, Fault, FeederFault, Refusal, Side};
 use vens_net::{
     control::ControlError,
     network::Network,
@@ -181,14 +181,20 @@ where
             let release = scanner.release();
             refuse(report, Refusal::NoPaper, &(paper, release));
         }
-        Err(RecheckError::Expired) => refuse_expiring(scanner, report),
         Err(failure) => {
-            let release = scanner.release();
-            let reason = if failure.is_busy() {
-                Refusal::Busy
-            } else {
-                Refusal::Unreachable
+            let reason = match &failure {
+                RecheckError::Expired => return refuse_expiring(scanner, report),
+                RecheckError::CheckCondition(Condition::PaperJam) => {
+                    Refusal::Feeder(FeederFault::Jam)
+                }
+                failure if failure.is_busy() => Refusal::Busy,
+                RecheckError::Status(_)
+                | RecheckError::CheckCondition(_)
+                | RecheckError::SenseCommand(_)
+                | RecheckError::SenseRefused(_)
+                | RecheckError::InvalidSense(_) => Refusal::Unreachable,
             };
+            let release = scanner.release();
             refuse(report, reason, &(failure, release));
         }
     }

@@ -56,14 +56,29 @@ pub enum Side {
     Back,
 }
 
-/// Why the job thread gave up before the reserve.
+/// Why the worker refused a job before sending a job location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     NoPaper,
+    Feeder(FeederFault),
     /// The scanner has no registered host, which one pairing with the vendor software fixes.
     Unregistered,
     Busy,
     Unreachable,
+}
+
+/// A feeder diagnosis before the job has an ID that the client can use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeederFault {
+    Jam,
+}
+
+impl FeederFault {
+    const fn fault(self) -> Fault {
+        match self {
+            Self::Jam => Fault::Jam,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +145,7 @@ pub enum Conflict {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Observation {
     NoPaper,
+    Feeder(FeederFault),
     Fault(Fault),
 }
 
@@ -138,6 +154,7 @@ impl Observation {
     pub const fn conflict(self) -> Conflict {
         match self {
             Self::NoPaper => Conflict::NoPaper,
+            Self::Feeder(reason) => Conflict::Failed(reason.fault()),
             Self::Fault(fault) => Conflict::Failed(fault),
         }
     }
@@ -215,14 +232,18 @@ impl<R, P> Effects<R, P> {
         })
     }
 
+    const fn observe(responder: R, id: Uuid, observation: Observation) -> Self {
+        Self::one(Effect::Observation {
+            responder,
+            id,
+            observation,
+        })
+    }
+
     const fn end(responder: R, id: Uuid, ending: Ending) -> Self {
         match ending {
             Ending::Completed => Self::reply(responder, Response::NotFound),
-            Ending::Failed(fault) => Self::one(Effect::Observation {
-                responder,
-                id,
-                observation: Observation::Fault(fault),
-            }),
+            Ending::Failed(fault) => Self::observe(responder, id, Observation::Fault(fault)),
         }
     }
 }
@@ -626,11 +647,13 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
                     Refusal::NoPaper => {
                         return (
                             self,
-                            Effects::one(Effect::Observation {
-                                responder,
-                                id: job.id,
-                                observation: Observation::NoPaper,
-                            }),
+                            Effects::observe(responder, job.id, Observation::NoPaper),
+                        );
+                    }
+                    Refusal::Feeder(reason) => {
+                        return (
+                            self,
+                            Effects::observe(responder, job.id, Observation::Feeder(reason)),
                         );
                     }
                     Refusal::Unregistered => Response::Conflict(Conflict::Unregistered),
@@ -728,13 +751,17 @@ impl<R, P, const N: usize> Bridge<R, P, N> {
         now: Moment,
     ) -> Self {
         match observation {
-            Observation::NoPaper => {
+            Observation::NoPaper | Observation::Feeder(_) => {
                 if success
                     && matches!(self.activity, Activity::Idle(None))
                     && job_id(self.seed, self.jobs) == id
                 {
                     self.activity = Activity::Idle(Some(Hint {
-                        adf: AdfState::Empty,
+                        adf: if let Observation::Feeder(reason) = observation {
+                            feeder_after(reason.fault())
+                        } else {
+                            AdfState::Empty
+                        },
                         until: now.after(HINT_MILLIS),
                     }));
                 }

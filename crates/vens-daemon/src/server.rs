@@ -170,7 +170,7 @@ enum Event {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PendingWrite {
     Page(Uuid),
-    NoPaper(Uuid),
+    Feeder(Uuid),
 }
 
 #[derive(Default)]
@@ -185,9 +185,9 @@ impl PendingReplies {
             Acknowledge::Page { id, .. } => PendingWrite::Page(id),
             Acknowledge::Observation {
                 id,
-                observation: Observation::NoPaper,
+                observation: Observation::NoPaper | Observation::Feeder(_),
                 ..
-            } => PendingWrite::NoPaper(id),
+            } => PendingWrite::Feeder(id),
             Acknowledge::None
             | Acknowledge::Observation {
                 observation: Observation::Fault(_),
@@ -206,9 +206,9 @@ impl PendingReplies {
             } => PendingWrite::Page(id),
             Event::ObservationWritten {
                 id,
-                observation: Observation::NoPaper,
+                observation: Observation::NoPaper | Observation::Feeder(_),
                 ..
-            } => PendingWrite::NoPaper(id),
+            } => PendingWrite::Feeder(id),
             Event::Request { .. }
             | Event::Job(_)
             | Event::ObservationWritten {
@@ -228,7 +228,7 @@ impl PendingReplies {
             Request::Status => self
                 .writes
                 .iter()
-                .any(|write| matches!(write, PendingWrite::NoPaper(_))),
+                .any(|write| matches!(write, PendingWrite::Feeder(_))),
             Request::NextDocument(id) => self.writes.contains(&PendingWrite::Page(*id)),
             Request::Capabilities
             | Request::CreateJob(_)

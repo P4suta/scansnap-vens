@@ -5,8 +5,8 @@ use std::fmt::Debug;
 
 use vens_escl::{
     bridge::{
-        Bridge, Conflict, Effect, Ending, Fault, HINT_MILLIS, Input, Moment, Observation,
-        RETENTION_MILLIS, Refusal, Request, Response, Side, Unavailable,
+        Bridge, Conflict, Effect, Ending, Fault, FeederFault, HINT_MILLIS, Input, Moment,
+        Observation, RETENTION_MILLIS, Refusal, Request, Response, Side, Unavailable,
     },
     document::{AdfState, Capabilities, JobInfo, JobState, ScannerState, ScannerStatus},
     route::{Method, Unrouted},
@@ -312,6 +312,7 @@ fn an_unsupported_setting_is_refused_without_a_job() {
 fn each_refusal_answers_the_job_request_and_frees_the_bridge() {
     let answers = [
         Refusal::NoPaper,
+        Refusal::Feeder(FeederFault::Jam),
         Refusal::Unregistered,
         Refusal::Busy,
         Refusal::Unreachable,
@@ -331,6 +332,7 @@ fn each_refusal_answers_the_job_request_and_frees_the_bridge() {
         answers,
         [
             Response::Conflict(Conflict::NoPaper),
+            Response::Conflict(Conflict::Failed(Fault::Jam)),
             Response::Conflict(Conflict::Unregistered),
             Response::Unavailable(Unavailable::ScannerBusy),
             Response::Unavailable(Unavailable::ScannerUnreachable),

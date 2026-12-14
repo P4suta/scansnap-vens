@@ -10,7 +10,10 @@ use std::{
 use vens_core::{job::Pause, jpeg::frame_size, keepalive::Elapsed};
 use vens_daemon::job::{JobEvent, Report, run_job};
 use vens_emulator::network::FixtureNetwork;
-use vens_escl::bridge::{Ending, Fault, Refusal, Side};
+use vens_escl::{
+    bridge::{Conflict, Ending, Fault, FeederFault, Refusal, Side},
+    document::{AdfState, ScannerStatus},
+};
 use vens_net::{
     scan::Clock,
     trace::{self, Channel, Event},
@@ -349,10 +352,72 @@ fn a_checked_status_on_a_button_reservation_reports_the_diagnosis_before_release
     let result = checked_handoff(|| Manual(&now), 0, 0);
     assert!(
         matches!(result.as_deref(),
-            Some([JobEvent::Refused { refusal: Refusal::Unreachable, detail }])
+            Some([JobEvent::Refused { refusal: Refusal::Feeder(FeederFault::Jam), detail }])
                 if detail.contains("CheckCondition") && detail.contains("PaperJam") && detail.contains("Ok(())")
         ),
         "{result:?}"
+    );
+}
+
+fn handoff_response(events: &[JobEvent]) -> Option<(Conflict, Vec<u8>, ScannerStatus)> {
+    use vens_escl::{
+        bridge::{Bridge, Effect, Input, Moment, Request, Response},
+        settings::{Requested, accept},
+        uuid::Uuid,
+    };
+
+    let [JobEvent::Refused { refusal, .. }] = events else {
+        return None;
+    };
+    let bridge = Bridge::<(), Vec<u8>, 2>::new(Uuid::from_bytes([0; 16]), [1; 16]);
+    let request = |request| Input::Request {
+        request,
+        responder: (),
+    };
+    let time = Moment::from_millis(0);
+    let (starting, _) = bridge.handle(
+        request(Request::CreateJob(accept(&Requested::default()))),
+        time,
+    );
+    let (idle, responses) = starting.handle(Input::Refused(*refusal), time);
+    let Effect::Observation {
+        id, observation, ..
+    } = responses.into_iter().next()?
+    else {
+        return None;
+    };
+    let mut wire = Vec::new();
+    vens_daemon::http::write_response(&mut wire, &Response::Conflict(observation.conflict()))
+        .ok()?;
+    let (idle, _) = idle.handle(
+        Input::ObservationWritten {
+            id,
+            observation,
+            success: true,
+        },
+        time,
+    );
+    let (_, responses) = idle.handle(request(Request::Status), time);
+    let Effect::Reply {
+        response: Response::Status(status),
+        ..
+    } = responses.into_iter().next()?
+    else {
+        return None;
+    };
+    Some((observation.conflict(), wire, status))
+}
+
+#[test]
+fn a_jam_at_handoff_reaches_the_client_without_creating_a_job() {
+    let now = AtomicU64::new(0);
+    let events = checked_handoff(|| Manual(&now), 0, 0);
+    let response = events.as_deref().and_then(handoff_response);
+    assert!(
+        matches!(response,
+        Some((Conflict::Failed(Fault::Jam), ref wire, status))
+            if wire.starts_with(b"HTTP/1.1 409 Conflict\r\n") && status.adf == AdfState::Jam && status.job.is_none()),
+        "{events:?} {response:?}"
     );
 }
 
@@ -376,7 +441,7 @@ fn a_status_check_and_its_diagnosis_each_get_one_hundred_busy_retries() {
             100,
             100,
             20_000,
-            Refusal::Unreachable,
+            Refusal::Feeder(FeederFault::Jam),
             "CheckCondition(PaperJam)",
         ),
         (101, 0, 10_000, Refusal::Busy, "StatusRefused(Busy)"),

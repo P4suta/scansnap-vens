@@ -59,7 +59,10 @@ The bridge counts a page after the socket accepts the whole response and offers 
 The next page request waits for any preceding page write to finish.
 The bridge accepts new reads of an unacknowledged drained job fault for up to 60 seconds.
 The first complete fault response starts a ten-second feeder hint interval.
-A no-paper response updates the feeder hint after the socket accepts the whole response.
+If the [paper check on a held reservation](scan-rules.md#before-a-scan) reports a jam, the bridge refuses the job with 409 and sends no job location.
+The feeder hint shows `ScannerAdfJam` for ten seconds after the socket accepts the whole response.
+An empty feeder follows the same timing.
+The bridge ignores failed writes and responses for earlier jobs when it updates the feeder state.
 A status request waits for a pending no-paper response to finish.
 
 On 2026-11-18 Image Capture sent `Content-Type: text/xml` and saved both sides of an A4 sheet as images of 2592 by 3648 pixels.
