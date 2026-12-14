@@ -361,14 +361,18 @@ fn the_recorded_stack_retries_read_without_losing_the_next_sheet() {
     assert_eq!(recorded_scan(THREE, STACK), Ok(()));
 }
 
-#[test]
-fn the_station_must_match_the_registered_scan_and_release_normally() {
-    let early = THREE.replacen(
+fn assert_station_matches_registered_scan(capture: &str) {
+    let line_break = if capture.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let early = capture.replacen(
         "command < 00000010",
-        "discovery < 56454e538001000000000000\ncommand < 00000010",
+        &format!("discovery < 56454e538001000000000000{line_break}command < 00000010"),
         1,
     );
-    assert_ne!(early, THREE);
+    assert_ne!(early, capture);
     assert!(recorded_scan(&early, STACK).is_err());
     for (recorded, changed) in [
         ("00101e0000000000", "00101e0000000002"),
@@ -382,8 +386,8 @@ fn the_station_must_match_the_registered_scan_and_release_normally() {
             "07ea0101000100000123456789abcdef",
         ),
         (
-            "0276656e730100000000000000000000\ncontrol <",
-            "0276656e730100000000000100000000\ncontrol <",
+            "control > 0000008056454e5300000011000000000276656e730100000000000000000000",
+            "control > 0000008056454e5300000011000000000276656e730100000000000100000000",
         ),
         (
             "00000001c000020c0276656e7301",
@@ -394,23 +398,27 @@ fn the_station_must_match_the_registered_scan_and_release_normally() {
         ("56454e5300000000c000020c", "56454e5300000001c000020c"),
         ("c00002070000cfe20000cfe3", "c00002070000cfe30000cfe2"),
     ] {
-        let altered = THREE.replacen(recorded, changed, 1);
-        assert_ne!(altered, THREE, "{recorded}");
+        let altered = capture.replacen(recorded, changed, 1);
+        assert_ne!(altered, capture, "{recorded}");
         assert!(recorded_scan(&altered, STACK).is_err(), "{changed}");
     }
 }
 
 #[test]
-fn the_previous_reservation_does_not_choose_the_registered_id() {
-    let previous = THREE.replacen("0123456789abcdef4558414d", "fedcba98765432104558414d", 1);
-    assert_ne!(previous, THREE);
+fn the_station_must_match_the_registered_scan_and_release_normally() {
+    assert_station_matches_registered_scan(THREE);
+}
+
+fn assert_previous_reservation_does_not_choose_registered_id(capture: &str) {
+    let previous = capture.replacen("0123456789abcdef4558414d", "fedcba98765432104558414d", 1);
+    assert_ne!(previous, capture);
     assert_eq!(recorded_scan(&previous, STACK), Ok(()));
-    let status = THREE.replacen(
-        "0123456789abcdef0000000000000000\ncontrol >",
-        "fedcba98765432100000000000000000\ncontrol >",
+    let status = capture.replacen(
+        "command < 00000000000000000000000000000000800000000000000000000000000000000123456789abcdef0000000000000000",
+        "command < 0000000000000000000000000000000080000000000000000000000000000000fedcba98765432100000000000000000",
         1,
     );
-    assert_ne!(status, THREE);
+    assert_ne!(status, capture);
     assert!(recorded_scan(&status, STACK).is_err());
     let reserve = status.replacen(
         "07ea0101000000000123456789abcdef",
@@ -420,6 +428,18 @@ fn the_previous_reservation_does_not_choose_the_registered_id() {
     assert_eq!(recorded_scan(&reserve, STACK), Ok(()));
     let absent = reserve.replace("fedcba9876543210", "ffffffffffffffff");
     assert!(recorded_scan(&absent, STACK).is_err());
+}
+
+#[test]
+fn the_previous_reservation_does_not_choose_the_registered_id() {
+    assert_previous_reservation_does_not_choose_registered_id(THREE);
+}
+
+#[test]
+fn recorded_trace_mutations_are_independent_of_line_endings() {
+    let crlf = THREE.lines().collect::<Vec<_>>().join("\r\n");
+    assert_station_matches_registered_scan(&crlf);
+    assert_previous_reservation_does_not_choose_registered_id(&crlf);
 }
 
 #[test]
