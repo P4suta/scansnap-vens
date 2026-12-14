@@ -37,6 +37,11 @@ set -eu
 printf '%s\n' "$*" >> commands
 case "$1" in
   buildx) printf 'sha256:%064d\n' "$DIGEST" ;;
+  image)
+    case "$2" in
+      tag|rm) : ;;
+      *) exit 1 ;;
+    esac ;;
   run)
     case "$*" in
       *"cargo test "*) printf '%s\n' "$BASELINE" ;;
@@ -87,6 +92,38 @@ esac
             .args(args)
             .output()
     }
+}
+
+#[test]
+fn the_verification_image_stays_tagged_until_commands_finish() {
+    let result = Fixture::new().and_then(|fixture| {
+        let run = fixture.proof(REPORT)?;
+        let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+        let lines: Vec<_> = commands.lines().collect();
+        let id = format!("sha256:{:064}", 1);
+        let prefix = format!("image tag {id} scansnap-vens-verification:{:064}-", 1);
+        let Some(tag_index) = lines.iter().position(|line| line.starts_with(&prefix)) else {
+            return Ok(false);
+        };
+        let Some(reference) = lines
+            .get(tag_index)
+            .and_then(|line| line.split_whitespace().nth(3))
+        else {
+            return Ok(false);
+        };
+        let Some(run_index) = lines
+            .iter()
+            .position(|line| line.starts_with("run ") && line.contains(reference))
+        else {
+            return Ok(false);
+        };
+        let removal = format!("image rm {reference}");
+        let Some(remove_index) = lines.iter().position(|line| *line == removal) else {
+            return Ok(false);
+        };
+        Ok(run.status.success() && tag_index < run_index && run_index < remove_index)
+    });
+    assert_eq!(result.ok(), Some(true));
 }
 
 #[test]

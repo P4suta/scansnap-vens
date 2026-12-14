@@ -189,6 +189,7 @@ mise x -- just mutants crates/vens-net/src/scan.rs
 
 After an interruption, rerun the full candidate command.
 The runner validates each log in `target/scan-verification` for the current image digest.
+It keeps a process-scoped tag on that image until the verification command finishes.
 Changes to the source, tests, tools, or settings in the image change its digest.
 The runner repeats missing or incomplete checks and reuses matching results.
 

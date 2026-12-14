@@ -5,7 +5,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const ROOT: &str = "target/scan-verification";
@@ -15,6 +15,7 @@ const TRANSFER_TEST: &str = "bridge::transfer::explore_transfers";
 
 struct Image {
     id: String,
+    reference: String,
     cache: PathBuf,
     _lock: File,
 }
@@ -64,8 +65,11 @@ impl Image {
         };
         let cache = Path::new(ROOT).join(hash);
         fs::create_dir_all(&cache)?;
+        let reference = format!("scansnap-vens-verification:{hash}-{}", std::process::id());
+        output(Command::new("docker").args(["image", "tag", id, &reference]))?;
         Ok(Self {
             id: id.to_owned(),
+            reference,
             cache,
             _lock: lock,
         })
@@ -91,7 +95,7 @@ impl Image {
                 "--workdir",
                 directory,
             ])
-            .arg(&self.id);
+            .arg(&self.reference);
         command
     }
 
@@ -144,6 +148,16 @@ impl Image {
         fs::rename(temporary, path)?;
         writeln!(io::stderr().lock(), "Verified {label}")?;
         Ok(log)
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["image", "rm", &self.reference])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
