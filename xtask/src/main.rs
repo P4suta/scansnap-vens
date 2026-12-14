@@ -3,6 +3,7 @@ mod command;
 mod dependencies;
 mod fixture;
 mod process;
+mod release;
 mod task;
 mod verification;
 
