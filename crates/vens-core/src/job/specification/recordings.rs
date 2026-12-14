@@ -82,6 +82,9 @@ impl Recording<'_> {
         pairs
             .iter()
             .map(|pair| {
+                if !pair.iter().all(u8::is_ascii_hexdigit) {
+                    return Err(String::from("invalid hex pair"));
+                }
                 let digits = core::str::from_utf8(pair).map_err(|_| "non-ASCII digit")?;
                 u8::from_str_radix(digits, 16).map_err(|_| String::from("invalid hex pair"))
             })
@@ -317,6 +320,16 @@ fn recorded_scan(source: &str, sheets: &[(u8, u32)]) -> Check<()> {
 #[test]
 fn the_empty_chute_never_starts_a_scan() {
     assert_eq!(recorded_scan(EMPTY, &[]), Ok(()));
+}
+
+#[test]
+fn a_sign_is_not_a_hex_digit_in_a_recorded_greeting() {
+    let signed = EMPTY.replacen("command < 00", "command < +0", 1);
+    assert_ne!(signed, EMPTY);
+    assert_eq!(
+        recorded_scan(&signed, &[]),
+        Err(String::from("invalid hex pair"))
+    );
 }
 
 #[test]
