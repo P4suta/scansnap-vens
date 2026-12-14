@@ -193,6 +193,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "rules::proofs::unique_top_chute_settings",
         ),
         (
+            "handoff_partition",
+            "scan-specification",
+            "rules::proofs::handoff_partition",
+        ),
+        (
             "recovery_sheet",
             "vens-cli",
             "report::proofs::recovery_sheet",

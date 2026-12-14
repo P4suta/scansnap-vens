@@ -42,9 +42,10 @@ Eight `FF` bytes mean that no ID is available.
 The ID at discovery offset 124 identifies the last host to reserve the scanner and can differ from the registered ID.
 [Section 7.3](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L565-L572) permits a status request before reservation but reports that a sense request closes the connection.
 If the scanner returns `CHECK CONDITION` on the first status request, the host reports the refusal without sending another command.
-After reservation, the same response to the same command requires `REQUEST SENSE`.
-The rule also applies when the button worker hands its reservation to an eSCL client.
-The bridge checks the paper path again before creating the job.
+[Section 8.1](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L583-L607) requires `REQUEST SENSE` on a checked command during the scan.
+
+When the button worker hands its reservation to an eSCL client, the bridge checks the paper path again before creating the job.
+The extra status check and the decision to apply section 8.1 to it are host policy.
 On `CHECK CONDITION`, the bridge requests a diagnosis while the reservation remains valid and releases the scanner without feeding a sheet.
 The job refusal includes the diagnosis or the reason it failed.
 If the reservation expires before either request, the bridge refuses the job as busy and sends no further command on the command connection.

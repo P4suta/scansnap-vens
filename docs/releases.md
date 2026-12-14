@@ -41,6 +41,10 @@ The `scan-specification` package checks the rules and recordings without a depen
 The [rule proofs](../crates/vens-core/src/job/specification/proofs.rs) require exactly one applicable rule for the feed sensors, image reads, sense data, recovery, page height, and job end.
 The diagnosis proof covers the initial status request without a reservation and all ten operations during a reservation.
 It checks that the host never asks for sense data about a failed sense request.
+The handoff proof requires one outcome for every reservation state, status word, and retry count during the paper check and its possible diagnosis.
+A handoff permits at most 202 command attempts, including a fresh retry allowance for the diagnosis.
+The bridge must refuse the job even when the diagnosis succeeds.
+
 The selector proof covers every pattern of matches in tables of three, four, five, and nine rules, even when two rules give the same result.
 The settings proof requires a unique 32-byte pre-read payload and a unique 80-byte parameter payload under the [request rules](../crates/vens-core/src/job/specification/requests.rs).
 The [command proofs](../crates/vens-core/src/job/specification/frames.rs) compare the decoder with the required byte layout for all ten operations.

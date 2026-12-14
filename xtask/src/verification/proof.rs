@@ -195,6 +195,17 @@ const PROOFS: &[Proof] = &[
         ],
     ),
     Proof::specification(
+        "rules::proofs::handoff_partition",
+        &[
+            "expired before a diagnosis",
+            "first busy status leaves 201 attempts",
+            "checked status on the last attempt",
+            "busy diagnosis reaches its limit",
+            "successful diagnosis still refuses the job",
+            "unknown status with busy low bits",
+        ],
+    ),
+    Proof::specification(
         "rules::proofs::diagnosis_partition",
         &[
             "checked status without a reservation",

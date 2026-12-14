@@ -234,6 +234,78 @@ fn read_partition() {
 }
 
 #[kani::proof]
+#[kani::unwind(8)]
+fn handoff_partition() {
+    use super::specification::{
+        Diagnosis, Exchange, Handoff, Inquiry, diagnosis, requests::Operation,
+    };
+
+    let inquiry: Inquiry = kani::any();
+    let live = kani::any();
+    let status = kani::any();
+    let retries: u8 = kani::any();
+    let Some(action) = inquiry.decide(live, status, retries) else {
+        panic!("handoff rules must be exhaustive and disjoint");
+    };
+    let operation = match inquiry {
+        Inquiry::Status => Operation::Status,
+        Inquiry::Sense => Operation::Sense,
+    };
+    let Ok(diagnose) = unique(diagnosis(Exchange::Reserved(operation), status)) else {
+        panic!("missing diagnosis rule");
+    };
+    assert_eq!(action == Handoff::Expired, !live);
+    assert_eq!(
+        action == Handoff::RequestSense,
+        live && diagnose == Diagnosis::Request
+    );
+    assert_eq!(
+        action == Handoff::Wait,
+        live && status == 8 && retries < 100
+    );
+    assert_eq!(
+        action == Handoff::InspectStatus,
+        live && operation == Operation::Status && status == 0
+    );
+    if live && (status != 8 || retries >= 100) && inquiry == Inquiry::Sense {
+        assert_eq!(action, Handoff::Refuse);
+    }
+
+    // A status check can add one diagnostic command, never a second one.
+    let budget = |request, used: u8| {
+        let attempts: u16 = if request == Inquiry::Status { 202 } else { 101 };
+        attempts - u16::from(used.min(100))
+    };
+    let remaining = match action {
+        Handoff::Wait => budget(inquiry, retries + 1),
+        Handoff::RequestSense => budget(Inquiry::Sense, 0),
+        Handoff::Expired | Handoff::InspectStatus | Handoff::Refuse => 0,
+    };
+    assert!(remaining < budget(inquiry, retries));
+    kani::cover!(
+        action == Handoff::Expired && inquiry == Inquiry::Sense,
+        "expired before a diagnosis"
+    );
+    kani::cover!(remaining == 201, "first busy status leaves 201 attempts");
+    kani::cover!(
+        action == Handoff::RequestSense && retries == 100,
+        "checked status on the last attempt"
+    );
+    kani::cover!(
+        action == Handoff::Refuse && status == 8 && inquiry == Inquiry::Sense && retries == 100,
+        "busy diagnosis reaches its limit"
+    );
+    kani::cover!(
+        action == Handoff::Refuse && status == 0,
+        "successful diagnosis still refuses the job"
+    );
+    kani::cover!(
+        action == Handoff::Refuse && status == 0x10008 && retries == 0,
+        "unknown status with busy low bits"
+    );
+}
+
+#[kani::proof]
 #[kani::unwind(11)]
 fn diagnosis_partition() {
     use super::specification::{

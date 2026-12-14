@@ -70,6 +70,37 @@ fn both_measurement_layouts_accept_the_full_nonzero_height_range() {
 }
 
 #[test]
+fn a_reserved_status_and_its_diagnosis_have_separate_retry_budgets() {
+    use super::{Handoff, Inquiry};
+
+    for inquiry in [Inquiry::Status, Inquiry::Sense] {
+        for retries in 0..=u8::MAX {
+            let decide = |status| inquiry.decide(true, status, retries);
+            for status in [0, 2, 8, 0x10002, u32::MAX] {
+                assert_eq!(
+                    inquiry.decide(false, status, retries),
+                    Some(Handoff::Expired)
+                );
+            }
+            let busy = if retries < 100 {
+                Handoff::Wait
+            } else {
+                Handoff::Refuse
+            };
+            assert_eq!(decide(8), Some(busy));
+            assert_eq!(decide(0x10002), Some(Handoff::Refuse));
+            if inquiry == Inquiry::Status {
+                assert_eq!(decide(0), Some(Handoff::InspectStatus));
+                assert_eq!(decide(2), Some(Handoff::RequestSense));
+            } else {
+                assert_eq!(decide(0), Some(Handoff::Refuse));
+                assert_eq!(decide(2), Some(Handoff::Refuse));
+            }
+        }
+    }
+}
+
+#[test]
 fn the_same_checked_status_requires_sense_only_after_reservation() {
     use super::{Diagnosis, Exchange, diagnosis, requests::Operation};
 

@@ -154,6 +154,41 @@ pub(super) fn diagnosis(exchange: Exchange, status: u32) -> [(bool, Diagnosis); 
     ]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub enum Inquiry {
+    Status,
+    Sense,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handoff {
+    Expired,
+    Wait,
+    RequestSense,
+    InspectStatus,
+    Refuse,
+}
+
+impl Inquiry {
+    // Sections 7.3 and 8.1 distinguish a reserved status check from a first contact.
+    // Check the reservation before each send, including after each busy pause.
+    // The two commands have separate retry limits under host policy.
+    pub fn decide(self, live: bool, status: u32, retries: u8) -> Option<Handoff> {
+        let check = self == Self::Status;
+        let wait = status == 8 && retries < 100;
+        let refused = !check || !matches!(status, 0 | 2);
+        unique([
+            (!live, Handoff::Expired),
+            (live && wait, Handoff::Wait),
+            (live && check && status == 2, Handoff::RequestSense),
+            (live && check && status == 0, Handoff::InspectStatus),
+            (live && refused && !wait, Handoff::Refuse),
+        ])
+        .ok()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub(super) struct Sense {
