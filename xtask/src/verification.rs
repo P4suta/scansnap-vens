@@ -95,6 +95,29 @@ impl Image {
         command
     }
 
+    fn verify_recordings(&self) -> io::Result<()> {
+        let mut command = self.run();
+        command.args([
+            "cargo",
+            "test",
+            "--locked",
+            "--release",
+            "-p",
+            "scan-specification",
+            "--lib",
+            "--",
+            "--include-ignored",
+        ]);
+        self.checked_log("recording substitutions", &mut command, |log| {
+            const CHECK: &str = "test rules::specification::recordings::recorded_requests_status_words_and_image_ids_reject_substitutions ... ok";
+            completed_tests(log)
+                && log.lines().filter(|line| line.starts_with("running ")).count() == 1
+                && log.lines().filter(|line| *line == CHECK).count() == 1
+                && !log.contains(" ... ignored")
+        })?;
+        Ok(())
+    }
+
     fn checked_log(
         &self,
         label: &str,

@@ -172,14 +172,14 @@ Tests change one fact at a time, such as the page number, the sequence number, o
 Run `mise x -- cargo test --locked --release -p scan-specification --lib -- --include-ignored` for 66,214 [single changes to the recordings](../crates/vens-core/src/job/specification/recordings.rs).
 Each replay flips one outgoing bit, flips one bit in a reply's result or command status, or substitutes one page or sequence byte.
 The identifier checks try every other value even on temporary replies with a prefix but no image data.
-The counts exclude the bytes that the scanner sends with a busy response.
+The identifier checks skip the 34-byte payloads of busy responses.
 The [request rules](../crates/vens-core/src/job/specification/requests.rs) interpret both the recorded requests and the commands that the driver encodes.
 Two accepted settings payloads for the same setup command must agree in every byte.
 The [command proofs](../crates/vens-core/src/job/specification/frames.rs) compare the decoded operation with the byte layout required for each of ten operations.
 Two commands for the same operation, page, and sequence may differ only in the sender's MAC and IPv4 addresses.
 Separate checks bind both addresses to the sending host.
 
-Run `mise x -- just prove scan-specification` to prove the [rules](../crates/vens-core/src/job/specification/proofs.rs) independently.
+Run `mise x -- just prove scan-specification` to replay all substitutions and prove the [rules](../crates/vens-core/src/job/specification/proofs.rs) independently.
 For every input in scope, exactly one predicate must hold.
 Two matching predicates fail even when both choose the same action.
 An independent bit count checks the selector for all combinations of matching predicates in each table size.

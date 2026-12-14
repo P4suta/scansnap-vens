@@ -968,6 +968,7 @@ pub(super) fn verify(image: &Image, packages: &[&str]) -> io::Result<()> {
     // The workspace also includes lint fixtures that must fail to compile.
     for &package in packages {
         let directory = if package == "scan-specification" {
+            image.verify_recordings()?;
             String::from("/work/verification/scan")
         } else {
             format!("/work/crates/{package}")

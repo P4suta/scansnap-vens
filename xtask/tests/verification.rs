@@ -141,10 +141,40 @@ fn a_package_needs_one_complete_inventory_before_its_first_proof() {
     }
 }
 
+const RECORDINGS: &str = "running 2 tests
+test rules::specification::recordings::the_empty_chute_never_starts_a_scan ... ok
+test rules::specification::recordings::recorded_requests_status_words_and_image_ids_reject_substitutions ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s";
+
+#[test]
+fn an_incomplete_replay_cannot_reach_the_specification_proofs() {
+    let required = "recorded_requests_status_words_and_image_ids_reject_substitutions";
+    for log in [
+        String::from(BASELINE),
+        RECORDINGS.replace(required, "another_test"),
+        RECORDINGS.replace("the_empty_chute_never_starts_a_scan", required),
+        RECORDINGS.replace(" ... ok", " ... ignored"),
+        RECORDINGS.replace("0 filtered out", "3 filtered out"),
+        format!("{RECORDINGS}\n{BASELINE}"),
+        RECORDINGS.lines().take(3).collect::<Vec<_>>().join("\n"),
+    ] {
+        let result = Fixture::new().and_then(|fixture| {
+            let run = fixture.run_with_baseline(&["prove", "scan-specification"], "", "1", "", &log)?;
+            let calls = fs::read_to_string(fixture.0.path().join("commands"))?;
+            Ok(!run.status.success()
+                && String::from_utf8_lossy(&run.stderr).contains("incomplete recording substitutions")
+                && calls.contains("cargo test --locked --release -p scan-specification --lib -- --include-ignored")
+                && !calls.contains("cargo kani"))
+        });
+        assert_eq!(result.ok(), Some(true), "{log}");
+    }
+}
+
 #[test]
 fn the_rules_can_be_proved_without_building_a_driver_harness() {
     let result = Fixture::new().and_then(|fixture| {
-        let run = fixture.run(&["prove", "scan-specification"], "", "1", "")?;
+        let run =
+            fixture.run_with_baseline(&["prove", "scan-specification"], "", "1", "", RECORDINGS)?;
         let calls = fs::read_to_string(fixture.0.path().join("commands"))?;
         Ok(!run.status.success()
             && String::from_utf8_lossy(&run.stderr)

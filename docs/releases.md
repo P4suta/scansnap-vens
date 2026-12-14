@@ -38,6 +38,8 @@ Each container has limits of two CPUs, 2 GiB of memory, and 900 seconds.
 
 The [scan rules](scan-rules.md) distinguish the recorded behavior from host policy.
 The `scan-specification` package checks the rules and recordings without a dependency on the driver.
+The package check replays 66,214 changes to the three redacted recordings before the proofs run.
+The local checks reject an incomplete replay or a missing substitution test.
 The [rule proofs](../crates/vens-core/src/job/specification/proofs.rs) require exactly one applicable rule for the feed sensors, image reads, sense data, recovery, page height, and job end.
 The diagnosis proof covers the initial status request without a reservation and all ten operations during a reservation.
 It checks that the host never asks for sense data about a failed sense request.
