@@ -32,7 +32,7 @@ Use Docker with Buildx and Linux containers on Arm64 or x86-64.
 The [verification image](../verification/scan/Dockerfile) pins Rust, Kani 0.68.0, Z3 5.4.1, and cargo-mutants 27.1.0.
 The first build downloads the tools and locked dependencies.
 After the workspace checks, the runner starts one container at a time without network access.
-Each container has limits of two CPUs, 2 GiB of memory, and 900 seconds.
+Each container has limits of two CPUs, 4 GiB of memory, and 900 seconds.
 
 ### What the local checks cover
 

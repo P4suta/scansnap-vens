@@ -95,6 +95,24 @@ esac
 }
 
 #[test]
+fn verification_uses_four_gibibytes_for_builds_and_runs() {
+    let result = Fixture::new().and_then(|fixture| {
+        let run = fixture.proof(REPORT)?;
+        let commands = fs::read_to_string(fixture.0.path().join("commands"))?;
+        let build = commands.lines().find(|line| line.starts_with("buildx "));
+        let container = commands.lines().find(|line| line.starts_with("run "));
+        Ok(run.status.success()
+            && build.is_some_and(|line| {
+                line.contains("--resource memory=4g") && line.contains("--resource memory-swap=4g")
+            })
+            && container.is_some_and(|line| {
+                line.contains("--memory=4g") && line.contains("--memory-swap=4g")
+            }))
+    });
+    assert_eq!(result.ok(), Some(true));
+}
+
+#[test]
 fn the_verification_image_stays_tagged_until_commands_finish() {
     let result = Fixture::new().and_then(|fixture| {
         let run = fixture.proof(REPORT)?;
