@@ -459,6 +459,20 @@ fn an_empty_feeder_at_handoff_refuses_job_creation() {
 }
 
 #[test]
+fn a_cover_warning_during_handoff_uses_the_sane_airscan_feeder_state() {
+    let now = AtomicU64::new(0);
+    let events = diagnosed_handoff(|| Manual(&now), 0, 0, 2);
+    let response = events.as_deref().and_then(handoff_response);
+    assert!(
+        matches!(response, Some((_, ref wire, status))
+            if wire.starts_with(b"HTTP/1.1 409 Conflict\r\n")
+                && status.job.is_none()
+                && status.to_string().contains("<scan:AdfState>ScannerAdfDoorOpen</scan:AdfState>")),
+        "{events:?} {response:?}"
+    );
+}
+
+#[test]
 fn a_status_check_and_its_diagnosis_each_get_one_hundred_busy_retries() {
     struct Waits<'a>(&'a AtomicU64);
 

@@ -145,7 +145,8 @@ Use the saved images and the original stack to decide which sheets to reload.
 The authors mark `3/80/02` and `3/80/07` as unverified on the iX1300.
 The [iX500 notes](https://github.com/mzyy94/AirScap/blob/177fdaec3416280acfc278e6408b41e6c7a2bbe6/protocol.en.md#L675-L706) suggest a feeder cover or overlapping sheets.
 The commands report the codes and suggest [checking the feeder](https://www.pfu.ricoh.com/imaging/downloads/manual/cloud_ios/ix1300/en/troublecloudmobile/topic/msg_cover_open_ix500.html) or [separating the sheets](https://www.pfu.ricoh.com/imaging/downloads/manual/ss_webhelp/en/help/webhelp/topic/tb_multi_detect.html?model=ix1300).
-The bridge reports the eSCL value `ScannerAdfMultipickDetected` as a diagnostic hint for `3/80/07`.
+The bridge reports [diagnostic hints](escl-client-behavior.md#job-status) for both codes.
+It sends `ScannerAdfDoorOpen` for `3/80/02` and `ScannerAdfMultipickDetected` for `3/80/07`.
 A file count can't identify the next physical sheet after a possible overlap.
 
 ## What reaches the client

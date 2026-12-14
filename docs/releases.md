@@ -134,10 +134,12 @@ An exhaustive test also compares 387,854 paths through 12 operations for simplex
 The [queue proof](../crates/vens-escl/src/bridge/proofs.rs) checks one insertion or removal at production capacity with an arbitrary head, length, and slot.
 The [lifecycle checks](../crates/vens-escl/src/bridge/transfer/lifecycle.rs) cover cancellation, delayed writes, faults, and the 10-second and 60-second deadlines.
 They check that a second job can't displace a pending page.
+Two checks drain a full queue, one with a third page that the queue can't hold and one without that extra page.
+Each check covers normal completion and all five faults.
 When two readers wait, only the second can receive a page or the end of the job.
 The [response proof](../crates/vens-daemon/src/http/proofs.rs) checks that HTTP 200 preserves the page address, length, and `image/jpeg` type.
 It covers every length through the combined payload limit of 256 read replies.
-It distinguishes HTTP 404 at the end of a job, HTTP 409 for each of four failures, and HTTP 503 for a displaced reader.
+It distinguishes HTTP 404 at the end of a job, HTTP 409 for each of five failures, and HTTP 503 for a displaced reader.
 The proof ends at the response body.
 The [server tests](../crates/vens-daemon/tests/server.rs) exercise the socket connection.
 Other checks cover job identifiers and requests for a different job.

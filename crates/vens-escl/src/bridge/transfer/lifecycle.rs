@@ -281,13 +281,12 @@ fn any_fault() -> crate::bridge::Fault {
         0 => Fault::Jam,
         1 => Fault::DoubleFeed,
         2 => Fault::Scanner,
+        3 => Fault::CoverOpen,
         _ => Fault::Lost,
     }
 }
 
-#[kani::proof]
-#[kani::unwind(17)]
-fn drain_before_end() {
+fn drain<const OVERFLOW: bool>() -> (Ending, [u8; 2]) {
     use super::NOW;
     use crate::bridge::{Fault, Observation};
 
@@ -300,8 +299,7 @@ fn drain_before_end() {
     for (side, page) in [(Side::Front, pages[0]), (Side::Back, pages[1])] {
         bridge = bridge.handle(Input::Page { side, page }, NOW).0;
     }
-    let overflow: bool = kani::any();
-    if overflow {
+    if OVERFLOW {
         bridge = bridge
             .handle(
                 Input::Page {
@@ -341,7 +339,7 @@ fn drain_before_end() {
     let (_, effects) = bridge.handle(request(Request::NextDocument(id)), NOW);
     let expected = match ending {
         Ending::Failed(fault) => Some(fault),
-        Ending::Completed => overflow.then_some(Fault::Lost),
+        Ending::Completed => OVERFLOW.then_some(Fault::Lost),
     };
     if let Some(fault) = expected {
         assert_eq!(job.state, JobState::Aborted);
@@ -362,24 +360,65 @@ fn drain_before_end() {
             ]
         ));
     }
-    let success = ending == Ending::Completed;
+    (ending, pages)
+}
+
+#[kani::proof]
+#[kani::unwind(17)]
+fn drain_before_end() {
+    use crate::bridge::Fault;
+
+    let (ending, pages) = drain::<false>();
     kani::cover!(
-        ending == Ending::Failed(Fault::DoubleFeed) && overflow,
+        ending == Ending::Completed && pages[0] != pages[1],
+        "completed after drain"
+    );
+    kani::cover!(ending == Ending::Failed(Fault::Jam), "jam after both pages");
+    kani::cover!(
+        ending == Ending::Failed(Fault::CoverOpen),
+        "cover warning after both pages"
+    );
+    kani::cover!(
+        ending == Ending::Failed(Fault::DoubleFeed),
+        "overlap after both pages"
+    );
+    kani::cover!(
+        ending == Ending::Failed(Fault::Scanner),
+        "scanner failure after both pages"
+    );
+    kani::cover!(
+        ending == Ending::Failed(Fault::Lost),
+        "reported loss after both pages"
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(17)]
+fn drain_after_overflow() {
+    use crate::bridge::Fault;
+
+    let (ending, _) = drain::<true>();
+    kani::cover!(
+        ending == Ending::Failed(Fault::CoverOpen),
+        "cover warning after a gap"
+    );
+    kani::cover!(
+        ending == Ending::Failed(Fault::DoubleFeed),
         "overlap after a gap"
     );
     kani::cover!(
-        ending == Ending::Failed(Fault::Scanner) && overflow,
+        ending == Ending::Failed(Fault::Scanner),
         "scanner failure after a gap"
     );
     kani::cover!(
-        ending == Ending::Failed(Fault::Jam) && overflow,
+        ending == Ending::Failed(Fault::Jam),
         "scanner fault takes precedence"
     );
-    kani::cover!(success && overflow, "lost page aborts after drain");
     kani::cover!(
-        success && !overflow && pages[0] != pages[1],
-        "completed after drain"
+        ending == Ending::Failed(Fault::Lost),
+        "reported loss after a gap"
     );
+    kani::cover!(ending == Ending::Completed, "lost page aborts after drain");
 }
 
 fn latest_reader() -> (
@@ -503,6 +542,10 @@ fn waiting_fault() {
     let (_, after) = bridge.handle(Input::Finished(Ending::Completed), NOW);
     assert_eq!(after.0, [None, None]);
     kani::cover!(fault == Fault::Jam, "fault reaches latest reader");
+    kani::cover!(
+        fault == Fault::CoverOpen,
+        "cover warning reaches latest reader"
+    );
     kani::cover!(fault == Fault::DoubleFeed, "overlap reaches latest reader");
     kani::cover!(
         fault == Fault::Scanner,

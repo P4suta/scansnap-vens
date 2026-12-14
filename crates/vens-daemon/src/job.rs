@@ -188,6 +188,9 @@ where
                 RecheckError::CheckCondition(Condition::PaperJam) => {
                     Refusal::Feeder(FeederFault::Jam)
                 }
+                RecheckError::CheckCondition(Condition::CoverOpen) => {
+                    Refusal::Feeder(FeederFault::CoverOpen)
+                }
                 RecheckError::CheckCondition(Condition::DoubleFeed) => {
                     Refusal::Feeder(FeederFault::DoubleFeed)
                 }

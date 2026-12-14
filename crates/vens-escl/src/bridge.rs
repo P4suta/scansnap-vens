@@ -71,6 +71,7 @@ pub enum Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeederFault {
     Jam,
+    CoverOpen,
     /// The scanner reported a possible overlap.
     DoubleFeed,
 }
@@ -79,6 +80,7 @@ impl FeederFault {
     const fn fault(self) -> Fault {
         match self {
             Self::Jam => Fault::Jam,
+            Self::CoverOpen => Fault::CoverOpen,
             Self::DoubleFeed => Fault::DoubleFeed,
         }
     }
@@ -87,6 +89,8 @@ impl FeederFault {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Jam,
+    /// The scanner reported a possible open feeder cover.
+    CoverOpen,
     /// The scanner reported a possible double feed.
     DoubleFeed,
     Scanner,
@@ -430,6 +434,7 @@ fn job_id(seed: [u8; 16], number: u32) -> Uuid {
 const fn feeder_after(fault: Fault) -> AdfState {
     match fault {
         Fault::Jam => AdfState::Jam,
+        Fault::CoverOpen => AdfState::DoorOpen,
         Fault::DoubleFeed => AdfState::MultipickDetected,
         Fault::Scanner | Fault::Lost => AdfState::Loaded,
     }

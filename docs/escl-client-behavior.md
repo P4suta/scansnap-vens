@@ -23,6 +23,12 @@ sane-airscan [reads the status after that 404](https://github.com/alexpevzner/sa
 An empty feeder in the status after a refused job request makes sane-airscan report that the feeder ran out of documents.
 The bridge keeps that state for ten seconds, because sane-airscan checks the status before each job and wouldn't start while it lasts.
 
+For a [possible open cover](scan-rules.md#when-the-job-ends), the bridge sends `ScannerAdfDoorOpen`.
+[sane-airscan](https://github.com/alexpevzner/sane-airscan/blob/689a6c660508fa94127318df8c6d6987e3d394cc/airscan-escl.c#L1158-L1175) maps that value to `SANE_STATUS_COVER_OPEN`.
+[go-mfp](https://github.com/OpenPrinting/go-mfp/blob/b228e403d58ca8b70c0e279cb7d4ceeaff67be0c/proto/escl/adfstate.go#L48-L66) uses `ScannerAdfHatchOpen`.
+The bridge follows the Linux client.
+How Image Capture presents the warning remains unverified.
+
 If a page has an unexpected identifier or an incomplete image, the bridge offers the earlier valid pages in order.
 After the client retrieves those pages, `NextDocument` returns 409 and the job status reports `Aborted`.
 For example, a bad back on the second sheet of a duplex job leaves three pages available.
@@ -61,6 +67,7 @@ The bridge accepts new reads of an unacknowledged drained job fault for up to 60
 The first complete fault response starts a ten-second feeder hint interval.
 If the [paper check on a held reservation](scan-rules.md#before-a-scan) reports a jam, the bridge refuses the job with 409 and sends no job location.
 The feeder hint shows `ScannerAdfJam` for ten seconds after the socket accepts the whole response.
+An open cover warning also gets 409 and shows `ScannerAdfDoorOpen`.
 For a [possible overlap](scan-rules.md#when-the-job-ends), the bridge returns 409 and shows `ScannerAdfMultipickDetected` for the same interval.
 An empty feeder follows the same timing.
 The bridge ignores failed writes and responses for earlier jobs when it updates the feeder state.

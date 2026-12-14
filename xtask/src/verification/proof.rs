@@ -49,6 +49,7 @@ const PROOFS: &[Proof] = &[
         &[
             "all image fragments",
             "jam after delivery",
+            "cover warning after delivery",
             "possible overlap after delivery",
             "scan failure after delivery",
             "gap after delivery",
@@ -679,6 +680,7 @@ const PROOFS: &[Proof] = &[
         "bridge::transfer::lifecycle::waiting_fault",
         &[
             "fault reaches latest reader",
+            "cover warning reaches latest reader",
             "overlap reaches latest reader",
             "scan failure reaches latest reader",
             "gap reaches latest reader",
@@ -691,11 +693,23 @@ const PROOFS: &[Proof] = &[
     Proof::bridge(
         "bridge::transfer::lifecycle::drain_before_end",
         &[
-            "scanner fault takes precedence",
+            "completed after drain",
+            "jam after both pages",
+            "cover warning after both pages",
+            "overlap after both pages",
+            "scanner failure after both pages",
+            "reported loss after both pages",
+        ],
+    ),
+    Proof::bridge(
+        "bridge::transfer::lifecycle::drain_after_overflow",
+        &[
+            "cover warning after a gap",
             "overlap after a gap",
             "scanner failure after a gap",
+            "scanner fault takes precedence",
+            "reported loss after a gap",
             "lost page aborts after drain",
-            "completed after drain",
         ],
     ),
     Proof::bridge(

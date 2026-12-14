@@ -308,6 +308,7 @@ fn each_feeder_state_renders_its_name() {
         AdfState::Loaded,
         AdfState::Empty,
         AdfState::Jam,
+        AdfState::DoorOpen,
         AdfState::MultipickDetected,
     ]
     .map(|adf| {
@@ -322,6 +323,7 @@ fn each_feeder_state_renders_its_name() {
             strings(&["ScannerAdfLoaded"]),
             strings(&["ScannerAdfEmpty"]),
             strings(&["ScannerAdfJam"]),
+            strings(&["ScannerAdfDoorOpen"]),
             strings(&["ScannerAdfMultipickDetected"]),
         ]
     );

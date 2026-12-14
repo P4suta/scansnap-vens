@@ -80,7 +80,9 @@ pub enum AdfState {
     Loaded,
     Empty,
     Jam,
-    /// The feeder took more than one sheet at once.
+    /// The client can suggest checking the cover.
+    DoorOpen,
+    /// The scanner reported a possible overlap.
     MultipickDetected,
 }
 
@@ -120,6 +122,7 @@ const fn adf_state(adf: AdfState) -> &'static str {
         AdfState::Loaded => "ScannerAdfLoaded",
         AdfState::Empty => "ScannerAdfEmpty",
         AdfState::Jam => "ScannerAdfJam",
+        AdfState::DoorOpen => "ScannerAdfDoorOpen",
         AdfState::MultipickDetected => "ScannerAdfMultipickDetected",
     }
 }

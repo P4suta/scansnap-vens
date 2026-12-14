@@ -41,12 +41,14 @@ fn next_document() {
         0 => Fault::Jam,
         1 => Fault::DoubleFeed,
         2 => Fault::Scanner,
+        3 => Fault::CoverOpen,
         _ => Fault::Lost,
     };
     let conflict = Observation::Fault(fault).conflict();
     assert_eq!(conflict, Conflict::Failed(fault));
     empty(&Response::Conflict(conflict), (409, "Conflict"));
     kani::cover!(fault == Fault::Jam, "jam after delivery");
+    kani::cover!(fault == Fault::CoverOpen, "cover warning after delivery");
     kani::cover!(
         fault == Fault::DoubleFeed,
         "possible overlap after delivery"

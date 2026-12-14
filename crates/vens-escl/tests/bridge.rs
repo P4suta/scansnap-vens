@@ -313,6 +313,7 @@ fn each_refusal_answers_the_job_request_and_frees_the_bridge() {
     let answers = [
         Refusal::NoPaper,
         Refusal::Feeder(FeederFault::Jam),
+        Refusal::Feeder(FeederFault::CoverOpen),
         Refusal::Feeder(FeederFault::DoubleFeed),
         Refusal::Unregistered,
         Refusal::Busy,
@@ -334,6 +335,7 @@ fn each_refusal_answers_the_job_request_and_frees_the_bridge() {
         [
             Response::Conflict(Conflict::NoPaper),
             Response::Conflict(Conflict::Failed(Fault::Jam)),
+            Response::Conflict(Conflict::Failed(Fault::CoverOpen)),
             Response::Conflict(Conflict::Failed(Fault::DoubleFeed)),
             Response::Conflict(Conflict::Unregistered),
             Response::Unavailable(Unavailable::ScannerBusy),
@@ -1120,6 +1122,7 @@ fn a_failed_write_keeps_the_same_page_at_the_front_of_the_job() {
 fn each_fault_shows_its_feeder_state_after_the_kept_pages() {
     let faults = [
         (Fault::Jam, AdfState::Jam),
+        (Fault::CoverOpen, AdfState::DoorOpen),
         (Fault::DoubleFeed, AdfState::MultipickDetected),
         (Fault::Scanner, AdfState::Loaded),
         (Fault::Lost, AdfState::Loaded),
@@ -1518,6 +1521,7 @@ fn a_full_queue_drops_the_page_and_fails_the_job_after_the_kept_pages() {
     for (ending, expected) in [
         (Ending::Completed, Fault::Lost),
         (Ending::Failed(Fault::Jam), Fault::Jam),
+        (Ending::Failed(Fault::CoverOpen), Fault::CoverOpen),
         (Ending::Failed(Fault::DoubleFeed), Fault::DoubleFeed),
         (Ending::Failed(Fault::Scanner), Fault::Scanner),
     ] {
