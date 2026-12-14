@@ -109,6 +109,9 @@ The channel proof varies both status words and the validity of the reservation b
 It checks each outgoing header with the rules for the recordings and stops at the first busy pause.
 The scanner reports a registered host and paper in the top chute.
 The length of the jam report varies from zero to 64 bytes.
+The [daemon proof](../crates/vens-daemon/src/job/proofs.rs) varies every byte of a diagnosis through 64 bytes.
+It compares the reason for refusing the job, the bridge's response and HTTP status, and the fault on an already failed scan with the independent feeder rules.
+The recovery rules determine when a diagnosis ends a scan.
 
 The session proof uses January 1, 2026.
 The job proof compares every supported timestamp with the [host profile](../crates/vens-core/src/job/specification/station.rs).

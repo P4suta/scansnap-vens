@@ -6,7 +6,7 @@ mod refinement;
 mod specification;
 
 #[cfg(kani)]
-pub use specification::{Handoff, Inquiry};
+pub use specification::{FeederNotice, Handoff, Inquiry, Sense};
 
 use core::num::NonZeroU16;
 

@@ -233,6 +233,17 @@ const PROOFS: &[Proof] = &[
             "unknown diagnosis status preserves upper bits",
         ],
     ),
+    Proof::daemon(
+        "job::proofs::feeder_diagnosis",
+        &[
+            "jam blocks creation",
+            "short cover report blocks creation",
+            "overlap with end flag blocks creation",
+            "empty feeder blocks creation",
+            "overlong diagnosis gives no hint",
+            "foreign code gives no overlap hint",
+        ],
+    ),
     Proof::specification(
         "rules::proofs::diagnosis_partition",
         &[

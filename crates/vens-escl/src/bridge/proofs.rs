@@ -1,5 +1,14 @@
 use super::job_id;
 
+impl<R, P> super::Effects<R, P> {
+    pub fn single(self) -> super::Effect<R, P> {
+        let [Some(effect), None] = self.0 else {
+            panic!("the request must produce exactly one effect");
+        };
+        effect
+    }
+}
+
 #[kani::proof]
 #[kani::unwind(17)]
 fn job_identifiers() {

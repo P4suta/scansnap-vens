@@ -218,6 +218,11 @@ fn the_command_proofs_run_in_the_packages_that_make_the_decisions() {
             "rules::proofs::feeder_partition",
         ),
         (
+            "feeder_diagnosis",
+            "vens-daemon",
+            "job::proofs::feeder_diagnosis",
+        ),
+        (
             "recovery_sheet",
             "vens-cli",
             "report::proofs::recovery_sheet",

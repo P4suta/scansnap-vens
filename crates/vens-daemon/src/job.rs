@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::{fmt::Debug, mem, net::Ipv4Addr};
 
 use vens_core::{
