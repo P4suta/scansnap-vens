@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - platform: linux-x86_64
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
             architecture: x86_64
           - platform: macos-arm64
             runner: macos-15
