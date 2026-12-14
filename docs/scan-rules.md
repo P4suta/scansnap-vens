@@ -48,6 +48,8 @@ The bridge checks the paper path again before creating the job.
 On `CHECK CONDITION`, the bridge requests a diagnosis while the reservation remains valid and releases the scanner without feeding a sheet.
 The job refusal includes the diagnosis or the reason it failed.
 If the reservation expires before either request, the bridge refuses the job as busy and sends no further command on the command connection.
+Each request gets up to 100 retries on `BUSY`.
+The bridge checks the reservation again after each pause and reports a busy scanner if the retries run out.
 
 [Sections 5.3 and 5.4](https://github.com/zer0pwned/ix1300-wifi/blob/22b4592ec965e601295ce49f584ecca3d43019cb/PROTOCOL.md#L421-L469) distinguish normal scanning from registration and forced release.
 The host requests a 30-second reservation in mode 0, supplies the registered ID and trigger port, and uses Coordinated Universal Time with a zero offset.

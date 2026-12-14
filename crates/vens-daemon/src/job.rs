@@ -184,7 +184,12 @@ where
         Err(RecheckError::Expired) => refuse_expiring(scanner, report),
         Err(failure) => {
             let release = scanner.release();
-            refuse(report, Refusal::Unreachable, &(failure, release));
+            let reason = if failure.is_busy() {
+                Refusal::Busy
+            } else {
+                Refusal::Unreachable
+            };
+            refuse(report, reason, &(failure, release));
         }
     }
 }

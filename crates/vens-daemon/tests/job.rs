@@ -313,17 +313,26 @@ fn a_refused_release_after_a_good_scan_keeps_the_pages_and_names_the_refusal() {
     );
 }
 
-fn checked_handoff<C: Clock>(clock: impl FnMut() -> C) -> Option<Vec<JobEvent>> {
+fn checked_handoff<C: Clock>(
+    clock: impl FnMut() -> C,
+    busy_status: usize,
+    busy_sense: usize,
+) -> Option<Vec<JobEvent>> {
     let recorded = events(ONE_SHEET);
     let checked = changed(ONE_SHEET, 5, 12, &2_u32.to_be_bytes());
     let jam = changed(ONE_SHEET, ONE_SHEET_LAST_SENSE, QUALIFIER, &[1]);
-    let script = [
-        recorded.get(..=RESERVE_REPLY)?,
-        checked.get(4..=STATUS_REPLY)?,
-        jam.get(94..=ONE_SHEET_LAST_SENSE)?,
-        recorded.get(99..=ONE_SHEET_RELEASE_REPLY)?,
-    ]
-    .concat();
+    let mut script = recorded.get(..=RESERVE_REPLY)?.to_vec();
+    let busy = changed(ONE_SHEET, 5, 12, &8_u32.to_be_bytes());
+    for _ in 0..busy_status {
+        script.extend_from_slice(busy.get(4..=STATUS_REPLY)?);
+    }
+    script.extend_from_slice(checked.get(4..=STATUS_REPLY)?);
+    let busy = changed(ONE_SHEET, 95, 12, &8_u32.to_be_bytes());
+    for _ in 0..busy_sense {
+        script.extend_from_slice(busy.get(94..=ONE_SHEET_LAST_SENSE)?);
+    }
+    script.extend_from_slice(jam.get(94..=ONE_SHEET_LAST_SENSE)?);
+    script.extend_from_slice(recorded.get(99..=ONE_SHEET_RELEASE_REPLY)?);
     let mut network = FixtureNetwork::with_clock(script, clock)?;
     let mut connected = vens_net::operation::open(&mut network, Ipv4Addr::BROADCAST).ok()?;
     let prepared = connected.prepare().ok()?;
@@ -337,7 +346,7 @@ fn checked_handoff<C: Clock>(clock: impl FnMut() -> C) -> Option<Vec<JobEvent>> 
 #[test]
 fn a_checked_status_on_a_button_reservation_reports_the_diagnosis_before_release() {
     let now = AtomicU64::new(0);
-    let result = checked_handoff(|| Manual(&now));
+    let result = checked_handoff(|| Manual(&now), 0, 0);
     assert!(
         matches!(result.as_deref(),
             Some([JobEvent::Refused { refusal: Refusal::Unreachable, detail }])
@@ -345,6 +354,43 @@ fn a_checked_status_on_a_button_reservation_reports_the_diagnosis_before_release
         ),
         "{result:?}"
     );
+}
+
+#[test]
+fn a_status_check_and_its_diagnosis_each_get_one_hundred_busy_retries() {
+    struct Waits<'a>(&'a AtomicU64);
+
+    impl Clock for Waits<'_> {
+        fn wait(&mut self, pause: Pause) {
+            assert_eq!(pause, Pause::Busy);
+            self.0.fetch_add(100, Ordering::Relaxed);
+        }
+
+        fn now(&mut self) -> Elapsed {
+            Elapsed::from_millis(self.0.load(Ordering::Relaxed))
+        }
+    }
+
+    for (status, sense, millis, expected, reason) in [
+        (
+            100,
+            100,
+            20_000,
+            Refusal::Unreachable,
+            "CheckCondition(PaperJam)",
+        ),
+        (101, 0, 10_000, Refusal::Busy, "StatusRefused(Busy)"),
+        (0, 101, 10_000, Refusal::Busy, "SenseRefused(Busy)"),
+    ] {
+        let now = AtomicU64::new(0);
+        let result = checked_handoff(|| Waits(&now), status, sense);
+        assert_eq!(now.load(Ordering::Relaxed), millis, "{result:?}");
+        assert!(
+            matches!(result.as_deref(), Some([JobEvent::Refused { refusal, detail }])
+                if *refusal == expected && detail.contains(reason) && detail.contains("Ok(())")),
+            "{result:?}"
+        );
+    }
 }
 
 #[test]
@@ -362,7 +408,11 @@ fn an_expired_reservation_cannot_authorize_a_diagnosis() {
     }
 
     // Open, request a reservation, confirm it, check the handoff, send status, then diagnose.
-    let result = checked_handoff(|| DelayedStatus([0, 0, 0, 0, 27_000, 30_000].into_iter()));
+    let result = checked_handoff(
+        || DelayedStatus([0, 0, 0, 0, 27_000, 30_000].into_iter()),
+        0,
+        0,
+    );
     assert!(
         matches!(result.as_deref(),
             Some([JobEvent::Refused { refusal: Refusal::Busy, detail }])

@@ -16,7 +16,8 @@ use crate::{
 };
 
 const NO_DATA_RETRIES: u8 = 100;
-const BUSY_RETRIES: u8 = 100;
+/// The number of retries after the first busy reply to each command under a reservation.
+pub const BUSY_RETRIES: u8 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]

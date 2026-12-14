@@ -7,7 +7,7 @@ use vens_core::{
     HostId, Ipv4Address, MacAddress, Port,
     command::ScsiStatus,
     control::{LocalTime, Release, Reserve, ReserveMode, UtcOffset},
-    job::Summary,
+    job::{BUSY_RETRIES, Pause, Summary},
     scan::Command,
     sense::{self, Condition, SenseError},
     status::{HardwareStatus, PaperPath, StatusError},
@@ -66,6 +66,17 @@ pub enum RecheckError<P> {
     SenseCommand(ChannelError<P>),
     SenseRefused(ScsiStatus),
     InvalidSense(SenseError),
+}
+
+impl<P> RecheckError<P> {
+    #[must_use]
+    pub const fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Status(PrepareError::StatusRefused(ScsiStatus::Busy))
+                | Self::SenseRefused(ScsiStatus::Busy)
+        )
+    }
 }
 
 /// The scanner held for this host until `scan` releases it.
@@ -141,32 +152,47 @@ pub fn reserve<T: Stream>(
     Ok(Reserved { mac: host.mac })
 }
 
+fn retry_busy<P>(
+    ready: &mut impl FnMut(Option<Pause>) -> bool,
+    mut send: impl FnMut() -> Result<Prepared, RecheckError<P>>,
+) -> Result<Prepared, RecheckError<P>> {
+    let mut retries = 0_u8;
+    loop {
+        if !ready((retries != 0).then_some(Pause::Busy)) {
+            return Err(RecheckError::Expired);
+        }
+        let response = send();
+        if retries == BUSY_RETRIES || !response.as_ref().is_err_and(RecheckError::is_busy) {
+            return response;
+        }
+        retries = retries.saturating_add(1);
+    }
+}
+
 // Section 7.3 permits diagnosis only while the host holds the reservation.
 pub(crate) fn recheck<S: Stream>(
     _reservation: &Reserved,
     command: &mut CommandChannel<S>,
-    mut live: impl FnMut() -> bool,
+    mut ready: impl FnMut(Option<Pause>) -> bool,
 ) -> Result<Prepared, RecheckError<S::Error>> {
-    if !live() {
-        return Err(RecheckError::Expired);
+    match retry_busy(&mut ready, || {
+        prepare(command).map_err(RecheckError::Status)
+    }) {
+        Err(RecheckError::Status(PrepareError::StatusRefused(ScsiStatus::CheckCondition))) => {}
+        status => return status,
     }
-    match prepare(command) {
-        Err(PrepareError::StatusRefused(ScsiStatus::CheckCondition)) => {}
-        status => return status.map_err(RecheckError::Status),
-    }
-    if !live() {
-        return Err(RecheckError::Expired);
-    }
-    let mut buffer = [0; STATUS_CAPACITY];
-    let reply = command
-        .execute(&Command::request_sense(), &mut buffer)
-        .map_err(RecheckError::SenseCommand)?;
-    if reply.status != ScsiStatus::Good {
-        return Err(RecheckError::SenseRefused(reply.status));
-    }
-    Err(match sense::decode(reply.data) {
-        Ok(condition) => RecheckError::CheckCondition(condition),
-        Err(error) => RecheckError::InvalidSense(error),
+    retry_busy(&mut ready, || {
+        let mut buffer = [0; STATUS_CAPACITY];
+        let reply = command
+            .execute(&Command::request_sense(), &mut buffer)
+            .map_err(RecheckError::SenseCommand)?;
+        if reply.status != ScsiStatus::Good {
+            return Err(RecheckError::SenseRefused(reply.status));
+        }
+        Err(match sense::decode(reply.data) {
+            Ok(condition) => RecheckError::CheckCondition(condition),
+            Err(error) => RecheckError::InvalidSense(error),
+        })
     })
 }
 

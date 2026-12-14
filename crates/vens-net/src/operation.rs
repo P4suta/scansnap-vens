@@ -316,7 +316,10 @@ impl<N: Network> ReservedScanner<N> {
     /// Fails if the reservation expires, the status request fails, or the scanner reports no registered host.
     pub fn prepare(&mut self) -> Result<Prepared, RecheckError<N::Error>> {
         let connected = &mut self.connected;
-        recheck(&self.reserved, &mut connected.command, || {
+        recheck(&self.reserved, &mut connected.command, |pause| {
+            if let Some(pause) = pause {
+                connected.clock.wait(pause);
+            }
             self.liveness
                 .poll(connected.clock.now(), &mut connected.keepalive)
         })
