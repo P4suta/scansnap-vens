@@ -72,6 +72,18 @@ Use `--port` to select another port and update the advertised port to match.
 To save a single PDF per stack, follow the [Scan button guide](button-capture.md).
 The same daemon can serve eSCL clients while it waits for the physical button.
 
+### Recover a client scan
+
+If a client reports an input/output error, check the files it saved and the `vensd` log.
+A client can count a page it couldn't save.
+For `DoubleFeed`, compare the files with the originals to find the first missing side.
+For `PageMismatch` or `SequenceMismatch`, keep the complete sheets and reload from the first incomplete sheet.
+Use a separate output folder for the retry.
+
+On Linux, if `scanimage` reports a read error and the page log says `components 1`, try `--mode Gray` when grayscale output is acceptable.
+To save `.jpg` files without color conversion, stop the bridge and use [`vens scan`](#save-one-image-per-side).
+The [client notes](escl-client-behavior.md#linux-batch-scans) explain which messages can also appear at the end of a successful batch.
+
 ## Advertise the bridge
 
 On Linux, run `vensd avahi-service` to generate the service definition for Avahi.

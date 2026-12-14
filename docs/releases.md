@@ -137,7 +137,7 @@ An exhaustive test also compares 387,854 paths through 12 operations for simplex
 
 The [queue proof](../crates/vens-escl/src/bridge/proofs.rs) checks one insertion or removal at production capacity with an arbitrary head, length, and slot.
 The feeder proof varies the time of the refusal, the write, and the status request across all nondecreasing 64-bit clock readings.
-The ten seconds start when the write succeeds, provided no other job has started.
+The ten-second display interval starts when the write succeeds, provided no other job has started.
 The [lifecycle checks](../crates/vens-escl/src/bridge/transfer/lifecycle.rs) cover cancellation, delayed writes, faults, and the 10-second and 60-second deadlines.
 They check that a second job can't displace a pending page.
 Two checks drain a full queue, one with a third page that the queue can't hold and one without that extra page.

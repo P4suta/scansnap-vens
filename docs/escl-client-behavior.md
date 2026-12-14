@@ -11,8 +11,25 @@ sane-airscan [matches elements by their prefixes](https://github.com/alexpevzner
 The documents bind exactly the `pwg:` and `scan:` prefixes for that reason.
 Each setting profile needs a color mode, a document format, and a resolution, or sane-airscan [rejects the whole capabilities document](https://github.com/alexpevzner/sane-airscan/blob/689a6c660508fa94127318df8c6d6987e3d394cc/airscan-escl.c#L400-L453).
 sane-airscan [offers a gray mode of its own](https://github.com/alexpevzner/sane-airscan/blob/689a6c660508fa94127318df8c6d6987e3d394cc/airscan-devops.c#L76-L84) when a scanner offers `RGB24` alone.
-It [fails on a one-component image](https://github.com/alexpevzner/sane-airscan/blob/689a6c660508fa94127318df8c6d6987e3d394cc/airscan-device.c#L1568-L1578) under `RGB24`.
+It [accepts a one-component image in gray mode and rejects it in color mode](https://github.com/alexpevzner/sane-airscan/blob/689a6c660508fa94127318df8c6d6987e3d394cc/airscan-device.c#L1568-L1578).
 In automatic color mode, the scanner returned three-component images for a color sheet, a blank sheet, and a black-text sheet on 2026-11-16.
+
+## Linux batch scans
+
+The following results come from `scanimage` in sane-utils 1.3.1 with sane-airscan 0.99.35 on Linux.
+The client connected over loopback to the bridge with an emulated scanner and synthetic `.jpg` files.
+
+With three sheets and `--batch-count 6`, a duplex scan saved six files and exited with status 0.
+With `--batch-count 8`, the same scan saved all six files and reported `Document feeder out of documents` on the seventh request.
+The client exited with status 7 after the bridge returned 404.
+A simplex scan saved the three fronts in order.
+
+Both a jam and a cover warning produced specific client messages.
+For a possible overlap, a repeated page identifier, or an incorrect sequence number, the client reported `Error during device I/O`.
+The bridge log distinguished the causes.
+When the fourth image had one component, color mode counted four pages but saved only three files.
+Gray mode accepted both one-component and three-component images.
+See [how to recover a client scan](README.md#recover-a-client-scan).
 
 ## Job status
 
