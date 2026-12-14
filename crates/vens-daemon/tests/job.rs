@@ -394,6 +394,33 @@ fn a_status_check_and_its_diagnosis_each_get_one_hundred_busy_retries() {
 }
 
 #[test]
+fn a_busy_pause_cannot_carry_a_diagnosis_past_the_reservation_deadline() {
+    struct Expiring<'a>(&'a AtomicU64);
+
+    impl Clock for Expiring<'_> {
+        fn wait(&mut self, pause: Pause) {
+            assert_eq!(pause, Pause::Busy);
+            self.0.store(30_000, Ordering::Relaxed);
+        }
+
+        fn now(&mut self) -> Elapsed {
+            Elapsed::from_millis(self.0.load(Ordering::Relaxed))
+        }
+    }
+
+    let now = AtomicU64::new(0);
+    let result = checked_handoff(|| Expiring(&now), 0, 1);
+    assert_eq!(now.load(Ordering::Relaxed), 30_000);
+    assert!(
+        matches!(result.as_deref(),
+            Some([JobEvent::Refused { refusal: Refusal::Busy, detail }])
+                if detail.contains("reservation expires") && detail.contains("Ok(())")
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn an_expired_reservation_cannot_authorize_a_diagnosis() {
     struct DelayedStatus(std::array::IntoIter<u64, 6>);
 
