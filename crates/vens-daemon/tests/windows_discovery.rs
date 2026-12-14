@@ -59,7 +59,7 @@ fn discover(browser: &ServiceDaemon, port: u16, uuid: &str) -> io::Result<()> {
             ));
         };
         for address in service.get_addresses_v4() {
-            match read_capabilities(SocketAddr::from((*address, port)), path, uuid) {
+            match read_capabilities(SocketAddr::from((address, port)), path, uuid) {
                 Ok(()) => return Ok(()),
                 Err(error) => last_http_error = Some(error),
             }
